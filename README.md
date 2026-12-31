@@ -7,12 +7,11 @@ The current product began as an Instagram marketing dashboard for the pilot stor
 ## Current Status
 
 - Production baseline: v0.6.24 pilot action checklist confirmed
-- Latest feature commit: `6d7c7c6` (`Add pilot action checklist`)
-- Preview baseline: aligned with `main` on branch `codex/bloom-business-roadmap`
+- Latest feature commit: `faafa39` (v0.6.25 pilot recovery)
+- [Revival audit and pilot workflow (Korean)](docs/revival-v0.6.25.md)
+- Working branch: `codex/bloom-business-roadmap`; production follows `main`
 - Preview URL: https://eunbit-marketing-git-codex-bl-8111c1-eunbit-marketings-projects.vercel.app
-- PR status: PR #1 is still Draft, but the v0.4 code-review stabilization items are complete and ready for final release review
-- Figma baseline: v0.6.2 notes should track one-click studio plus banner preview cards
-- Source of truth for implementation: local code, GitHub branch, and Vercel preview
+- [Pilot](https://eunbit-marketing.vercel.app/?pilot=eunbit&scenario=classIntro#ai) · [Operator workflow](https://eunbit-marketing.vercel.app/#proposal) · [Design reviews](https://www.figma.com/design/V0XuOyjWELnyYOvDtpGMZw)
 
 ## Deployment Audit
 
@@ -43,6 +42,7 @@ The current product began as an Instagram marketing dashboard for the pilot stor
 | v0.6.22 | `b8ca06f` | Confirmed on live site, 2026-06-07 KST | Recommendation cards disclose rule-based, zero-cost calculation and wait for at least three ratings before proposing an improvement priority. |
 | v0.6.23 | `861e097` | Confirmed on live site, 2026-06-07 KST | Separate direct-link pilot ratings from internal test ratings so only real pilot evidence can influence improvement recommendations. |
 | v0.6.24 | `6d7c7c6` | Confirmed on live site, 2026-06-08 KST | Add a pilot action checklist that turns the remaining work into send, confirm, and collect-three-ratings steps. |
+| v0.6.25 | `faafa39` | Pending production verification | Fix rating clicks, separate confirmed results from link activity, and restore reliable saves, AI quota and sample boundaries. |
 
 ## Product Direction
 
@@ -85,6 +85,10 @@ npx serve .
 ```
 
 or open `index.html` directly for static UI checks. API-backed features need a Vercel-compatible local server and `ANTHROPIC_API_KEY`.
+
+## Checks
+
+Run `npm test` with Node 22.12+ for the storage, rating and API tests. Run `npm run test:browser` with Playwright and Chromium installed (or set `PLAYWRIGHT_PATH` to an existing Playwright module). Browser checks use a fresh context, local files and mocked API calls. Set `BLOOM_LIVE=1` to test production assets with the same simulated requests, without spending provider credits or writing to real browser profiles.
 
 ## Roadmap
 

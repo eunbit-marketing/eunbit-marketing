@@ -1,6 +1,6 @@
 # Bloom Business Roadmap
 
-Date: 2026-05-30
+Historical roadmap: 2026-05-30. For current priorities see the [2026-12-31 revival audit](revival-v0.6.25.md) and [deployment record](../README.md#deployment-audit).
 
 ## Snapshot
 
@@ -8,7 +8,7 @@ Bloom is a polished single-page prototype for a Korean small-business AI marketi
 
 The current app supports dashboard navigation, content drafting, reservation planning, analytics mockups, AI assistant tools, onboarding, dark mode, accessibility improvements, and browser localStorage persistence.
 
-Current release state:
+Release state on 2026-05-30:
 
 - Production: v0.5.0 from `main` commit `26a5584`
 - Preview: aligned with `main` from `codex/bloom-business-roadmap` commit `26a5584`
