@@ -50,6 +50,7 @@ export default async (req, res) => {
     }
 
     const rawText = data.content?.[0]?.text || '';
+    if (!rawText.trim()) return res.status(502).json({ error: 'Empty Place message' });
     const placePackage = parseNaverPackage(rawText, { context, type, topic });
     return res.status(200).json({
       text: placePackage.copyText,

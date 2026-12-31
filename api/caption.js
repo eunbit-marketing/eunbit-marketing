@@ -57,6 +57,7 @@ export default async (req, res) => {
     }
 
     const text = data.content?.[0]?.text || '';
+    if (!text.trim()) return res.status(502).json({ error: 'Empty caption' });
     return res.status(200).json({ caption: text.trim(), model: data.model || model });
   } catch (error) {
     console.error('Caption API error:', error);

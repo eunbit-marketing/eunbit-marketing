@@ -788,6 +788,8 @@
       max-width: 320px;
     }
     .toast.show { transform: translateY(0); opacity: 1; }
+    .toast.error { background: #99243a; color: white; }
+    .toast { pointer-events: none; }
     .toast.success { background: linear-gradient(135deg, #10794A 0%, #1A1A2E 100%); }
     
     /* ===== TIME PICKER ===== */
@@ -1128,6 +1130,30 @@
       display: none; animation: fadeIn .3s ease-out;
     }
     .ai-tool-result.show { display: block; }
+    .ai-tool-result[data-example]::before {
+      content: '예시 문안 · AI 응답 없음 · 횟수 차감 없음';
+      display: block; margin-bottom: 10px; color: var(--sub); font-weight: 700;
+    }
+    .kit-channel-copy { align-self: flex-start; margin-top: auto; min-height: 40px; font-size: 13px; }
+    .pilot-operations { margin-bottom: 22px; }
+    .pilot-operations > summary {
+      cursor: pointer; color: var(--ink); font-weight: 700; font-size: 14px;
+      padding: 14px 0; border-bottom: 1px solid var(--border); margin-bottom: 14px;
+    }
+    .pilot-return {
+      grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 12px;
+      justify-content: space-between; align-items: center; padding: 14px 0;
+      border-block: 1px solid var(--border); font-size: 14px; line-height: 1.6;
+    }
+    .pilot-return p { color: var(--sub); font-size: 13px; }
+    .pilot-return:empty, .pilot-return[hidden], #cancel-plan-edit[hidden] { display: none; }
+    #cancel-plan-edit { margin-bottom: 8px; }
+    #rating-submit:disabled, .studio-generate-btn:disabled { opacity: .55; cursor: wait; }
+    #rating-submit:disabled { cursor: not-allowed; }
+    #rating-preview { min-height: 24px; }
+    .marketing-kit, .phone-name, .workspace-sub, .user-name { overflow-wrap: anywhere; }
+    .pilot-evidence-head { flex-wrap: wrap; }
+    .pilot-evidence-empty + .pilot-evidence-empty { margin: 6px 0 14px; }
     .ai-result-actions { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
     .ai-result-btn { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 7px 12px; font-size: 11px; font-weight: 600; color: var(--ink); cursor: pointer; transition: all .15s; }
     .ai-result-btn:hover { border-color: var(--purple); background: white; }
@@ -1195,12 +1221,12 @@
       display: grid; gap: 7px; margin-top: auto; padding-top: 10px;
       border-top: 1px solid var(--border);
     }
-    .kit-rating > span { color: var(--sub); font-size: 11px; font-weight: 700; }
+    .kit-rating > span { color: var(--sub); font-size: 13px; font-weight: 700; }
     .kit-rating-actions { display: flex; flex-wrap: wrap; gap: 5px; }
     .kit-rating-actions button {
-      min-height: 30px; border: 1px solid var(--border); border-radius: 7px;
+      min-height: 40px; border: 1px solid var(--border); border-radius: 7px;
       background: var(--bg); color: var(--sub); padding: 5px 8px;
-      font-family: inherit; font-size: 10px; font-weight: 800; cursor: pointer;
+      font-family: inherit; font-size: 12px; font-weight: 800; cursor: pointer;
     }
     .kit-rating-actions button:hover,
     .kit-rating-actions button.active {
@@ -2006,6 +2032,13 @@
       --border: rgba(120,120,200,.12);
     }
     [data-dark] input, [data-dark] textarea, [data-dark] select { color-scheme: dark; }
+    [data-dark] .pilot-action-step, [data-dark] .pilot-action-checklist { background: var(--bg); }
+    [data-dark] .pilot-action-step[data-complete="true"] { background: rgba(16,185,129,.12); }
+    [data-dark] .ai-result-btn:hover { background: var(--white); }
+    [data-dark] .btn-primary { color: var(--bg); }
+    [data-dark] .pilot-evidence-next[data-status] em { color: var(--ink); }
+    [data-dark] .kit-rating-actions button:is(:hover, .active) { color: #74edb6; }
+    #ai-kit-result { scroll-margin-top: 16px; margin-bottom: 24px; }
     [data-dark] input::placeholder, [data-dark] textarea::placeholder { color: var(--ter); }
     [data-dark] .chart-wrap canvas { filter: brightness(.9); }
 

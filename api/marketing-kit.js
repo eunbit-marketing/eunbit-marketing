@@ -23,7 +23,7 @@ export default async (req, res) => {
       details = {},
     } = req.body || {};
 
-    if (!topic.trim()) return res.status(400).json({ error: 'topic required' });
+    if (typeof topic !== 'string' || !topic.trim()) return res.status(400).json({ error: 'topic required' });
 
     const apiKey = process.env.ANTHROPIC_API_KEY;
     if (!apiKey) return res.status(500).json({ error: 'API key not set' });
@@ -47,6 +47,7 @@ export default async (req, res) => {
 
     const rawText = data.content?.[0]?.text || '';
     const kit = parseMarketingKit(rawText, { context, topic });
+    if (!kit) return res.status(502).json({ error: 'Incomplete marketing kit' });
     return res.status(200).json({ kit, model: data.model || model });
   } catch (error) {
     console.error('Marketing kit API error:', error);
@@ -89,7 +90,7 @@ function buildKitSystem(context, writingDetails) {
 작성 원칙:
 1. 인스타그램은 감정과 장면을, 네이버 플레이스는 정보와 방문 결정을 돕는 문장으로 씁니다.
 2. 자동 발행을 암시하지 말고, 사장님이 확인 후 복사해 쓰는 문장으로 작성합니다.
-3. 과장 광고, 효과 보장, 의료적 효능, 허위 할인 표현은 피합니다.
+3. 입력에 없는 할인, 한정 수량, 마감일, 운영 시간, 고객 후기나 효능을 지어내지 않습니다. 쿠폰 조건이 없으면 혜택 여부를 먼저 문의하도록 안내합니다.
 4. 응답은 JSON만 제공합니다. 마크다운 코드블록이나 설명 문장은 붙이지 않습니다.`;
 }
 
@@ -140,29 +141,10 @@ ${tone || context.brandTone}
 }
 
 function parseMarketingKit(rawText, { context, topic }) {
-  const text = String(rawText || '').trim();
-  const parsed = tryParseJson(text);
-  if (parsed) return normalizeKit(parsed, { context, topic });
-
-  return normalizeKit({
-    title: `${context.storeName} 오늘의 마케팅 키트`,
-    instagram: { caption: text || topic, hashtags: ['#소상공인', '#동네가게', '#오늘의소식'] },
-    naver: {
-      title: `${context.storeName} 소식`,
-      body: text || topic,
-      cta: '문의와 예약은 네이버 플레이스에서 편하게 남겨주세요.',
-      copyText: text || topic,
-    },
-    coupon: {
-      title: '첫 방문 혜택 안내',
-      body: '혜택 조건이 정해져 있다면 기간과 사용 방법을 확인한 뒤 안내하세요.',
-    },
-    reviewReply: '소중한 리뷰 감사합니다. 남겨주신 말씀 덕분에 더 따뜻하게 준비할 힘을 얻었습니다.',
-    visualDirection: '매장 분위기와 대표 상품이 한눈에 보이는 사진을 사용하세요.',
-    bgmSuggestion: '차분하고 밝은 어쿠스틱 또는 따뜻한 브이로그 무드의 BGM이 잘 어울립니다.',
-    bestTime: '평일 점심 전후 또는 저녁 7~9시에 먼저 올려보세요.',
-    checklist: ['운영 시간과 날짜를 확인하세요', '가격/혜택 문구가 실제와 맞는지 확인하세요', '문의 채널이 맞는지 확인하세요'],
-  }, { context, topic });
+  const parsed = tryParseJson(String(rawText || '').trim());
+  const required = [parsed?.instagram?.caption, parsed?.naver?.body, parsed?.coupon?.body, parsed?.reviewReply];
+  if (!required.every(value => typeof value === 'string' && value.trim())) return null;
+  return normalizeKit(parsed, { context, topic });
 }
 
 function tryParseJson(text) {
@@ -204,7 +186,7 @@ function normalizeKit(input, { context, topic }) {
       copyText: naverCopyText,
     },
     coupon: {
-      title: clean(coupon.title) || '첫 방문 혜택 안내',
+      title: clean(coupon.title) || '혜택 문의 안내',
       body: clean(coupon.body) || '혜택 조건이 정해져 있다면 기간과 사용 방법을 확인한 뒤 안내하세요.',
     },
     reviewReply: clean(input.reviewReply) || '소중한 리뷰 감사합니다. 남겨주신 말씀 덕분에 더 따뜻하게 준비할 힘을 얻었습니다.',

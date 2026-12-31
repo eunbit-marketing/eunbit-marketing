@@ -2,7 +2,10 @@
   "name": "eunbit-marketing",
   "version": "1.0.0",
   "private": true,
+  "type": "module",
   "scripts": {
+    "test": "node --test tests/*.test.cjs",
+    "test:browser": "node tests/browser.cjs",
     "start": "npx serve .",
     "dev": "vercel dev"
   }

@@ -3,21 +3,18 @@
     const defaultState = {
       currentTab: 'home',
       tone: '감성적',
-      category: '공예',
+      category: '기타',
       darkMode: false,
       onboardingComplete: false,
       onboardingDrafts: null,
-      scheduledPosts: [
-        { id: 1, date: '2026-05-28', time: '10:00', caption: '봄날 햇살처럼 따스한 손편지 💌 #캘리그래피' },
-        { id: 2, date: '2026-05-30', time: '20:00', caption: '주말 워크샵 안내 — 5월 봄 캘리 클래스 신청받습니다 🌸' },
-        { id: 3, date: '2026-06-02', time: '14:00', caption: '신메뉴 안내 — 봄 디저트 캘리그래피 카드 세트 ✨' },
-      ],
+      scheduledPosts: [],
       analyticsRange: '7d',
       currentTheme: 'bloom',
       weeklyDrafts: [],
       marketingKits: [],
       pilotFeedback: [],
       kitRatings: [],
+      receivedRatings: [],
       pilotLaunch: {
         status: 'ready',
         sentAt: '',
@@ -34,11 +31,11 @@
         scheduledPlans: 0,
       },
       settings: {
-        storeName: '은빛캘리', category: '공예',
-        instagram: '@eunbickaelri', email: 'hun2620@naver.com',
+        storeName: '', category: '기타',
+        instagram: '', email: '',
         phone: '', address: '', description: '',
-        region: '의정부', mainOffer: '캘리그래피 원데이 클래스',
-        brandTone: '따뜻한', targetCustomer: '취미를 찾는 동네 고객',
+        region: '', mainOffer: '',
+        brandTone: '따뜻한', targetCustomer: '',
         postsGoal: 8, followersGoal: 3000, engagementGoal: 5,
       },
       drafts: [],
@@ -56,9 +53,33 @@
         };
       } catch { return { ...defaultState }; }
     }
-    function saveState() { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {} }
-    state.calDate = new Date(2026, 4, 1);
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    // Stage related changes together so a failed storage write leaves no partial updates.
+    function commitChanges(changes) {
+      const before = state;
+      state = { ...state, ...changes };
+      if (saveState()) return true;
+      state = before;
+      toast('이 브라우저에 저장하지 못했어요. 저장 공간과 사이트 설정을 확인해 주세요.', 'error');
+      return false;
+    }
+
+    function localDateKey(date = new Date()) {
+      return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(n => String(n).padStart(2, '0')).join('-');
+    }
+    state.calDate = new Date();
+    state.calDate.setDate(1);
     state.selectedDay = null;
+    state.activeDraftId = null;
+    let editingPlanId = null;
 
     const FREE_LIMITS = {
       aiGenerations: 30,
@@ -67,7 +88,7 @@
     };
 
     function getUsagePeriod() {
-      return new Date().toISOString().slice(0, 7);
+      return localDateKey().slice(0, 7);
     }
 
     function ensureUsagePeriod() {
@@ -91,19 +112,40 @@
       return Number(state.usage?.[key] || 0);
     }
 
-    function tryUseFreeQuota(key) {
+    function canUseQuota(key, amount = 1) {
       ensureUsagePeriod();
-      if (state.plan === 'pro') return true;
-      const limit = FREE_LIMITS[key];
-      if (!limit) return true;
-      if (getUsageValue(key) >= limit) {
-        showPlanLimitModal(key);
+      if (state.plan !== 'pro' && FREE_LIMITS[key] && getUsageValue(key) + amount > FREE_LIMITS[key]) {
+        showPlanLimitModal(key, amount);
         return false;
       }
-      state.usage[key] = getUsageValue(key) + 1;
-      saveState();
-      renderUsageWidgets();
       return true;
+    }
+
+    function nextUsage(key, amount) {
+      const current = getUsageValue(key);
+      return state.plan === 'pro' ? state.usage : { ...state.usage, [key]: current + amount };
+    }
+
+    // Reserve in memory only. Failed requests and local examples never spend quota.
+    const activeAIRequests = new Set();
+    function beginAI(tool) {
+      if (activeAIRequests.has(tool)) return false;
+      if (!canUseQuota('aiGenerations', activeAIRequests.size + 1)) return false;
+      activeAIRequests.add(tool);
+      return true;
+    }
+
+    function finishAI(tool, success) {
+      if (!activeAIRequests.delete(tool) || !success) return;
+      if (commitChanges({ usage: nextUsage('aiGenerations', 1) })) renderUsageWidgets();
+    }
+
+    function readHashtags(data) {
+      const tags = Array.isArray(data.hashtags)
+        ? data.hashtags.filter(tag => typeof tag === 'string' && tag.startsWith('#') && tag.length > 1)
+        : [];
+      if (!tags.length) throw new Error('Empty hashtags');
+      return tags;
     }
 
     function getUsageRows() {
@@ -154,13 +196,13 @@
       }
     }
 
-    function showPlanLimitModal(key) {
+    function showPlanLimitModal(key, amount = 1) {
       const label = getUsageLabel(key);
       openModal('Bloom Free 한도 안내', `
         <div class="plan-limit-modal">
-          <div class="plan-limit-kicker">이번 달 ${label} 한도를 모두 사용했어요</div>
-          <div class="plan-limit-price">Bloom Pro · 월 9,900원</div>
-          <p>파일럿 기간에는 결제 연동 전이라도, 이 화면에서 어떤 기능을 유료 가치로 볼지 먼저 검증해요.</p>
+          <div class="plan-limit-kicker">이번 달 ${label} 한도가 부족해요. 필요 ${amount} · 남음 ${Math.max(0, FREE_LIMITS[key] - getUsageValue(key))}</div>
+          <div class="plan-limit-price">Bloom Pro · 월 9,900원 예정</div>
+          <p>파일럿 기간에는 무료로 체험할 수 있고 결제는 진행되지 않아요.</p>
           <div class="plan-compare">
             <div>
               <strong>Free</strong>
@@ -170,8 +212,8 @@
             </div>
             <div>
               <strong>Pro</strong>
-              <span>AI 생성 무제한</span>
-              <span>저장함 무제한</span>
+              <span>AI 생성 한도 확대 예정</span>
+              <span>저장함 한도 확대 예정</span>
               <span>파일럿 우선 지원</span>
             </div>
           </div>
@@ -270,6 +312,7 @@
     }
 
     function restoreSettingsForm() {
+      renderStoreIdentity();
       getSettingsControls().forEach(control => {
         const key = control.dataset.setting;
         const value = state.settings[key];
@@ -348,11 +391,13 @@
     }
     
     // ===== TOAST =====
+    let toastTimer;
     function toast(msg, type = 'success') {
       const t = document.getElementById('toast');
       t.textContent = msg;
       t.className = 'toast show ' + type;
-      setTimeout(() => t.classList.remove('show'), 2800);
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => t.classList.remove('show'), 2800);
     }
     
     // ===== NEW POST =====
@@ -407,6 +452,7 @@
       const content = document.getElementById('ai-analysis-content');
       const meta = document.getElementById('ai-analysis-meta');
       
+      if (!beginAI('photo')) return;
       box.classList.add('show');
       content.innerHTML = `
         <div class="ai-analyzing">
@@ -417,18 +463,21 @@
       
       try {
         const res = await fetch('/api/hashtag', {
+          signal: AbortSignal.timeout(45000),
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ image: imageBase64, imageType, category: state.category }),
         });
         if (!res.ok) throw new Error('API error');
         const data = await res.json();
-        renderHashtagChips(data.hashtags || []);
+        renderHashtagChips(readHashtags(data));
         meta.textContent = `${(data.hashtags || []).length}개 추천`;
+        finishAI('photo', true);
       } catch (e) {
+        finishAI('photo', false);
         const fallback = getHashtagFallback(state.category, 6);
         renderHashtagChips(fallback);
-        meta.textContent = '오프라인 추천';
+        meta.textContent = '예시 · AI 차감 없음';
       }
     }
     
@@ -436,7 +485,7 @@
       const content = document.getElementById('ai-analysis-content');
       content.innerHTML = `
         <div class="hashtag-chips" id="hashtag-chips-container">
-          ${hashtags.map((tag, i) => `<button class="hashtag-chip" data-tag="${tag}" onclick="addHashtag('${tag}', this)">${tag}</button>`).join('')}
+          ${hashtags.map((tag, i) => `<button class="hashtag-chip" data-tag="${escapeHtml(tag)}" onclick="addHashtag(this.dataset.tag, this)">${escapeHtml(tag)}</button>`).join('')}
         </div>
         <button class="add-all-btn" onclick="addAllHashtags()">✨ 전부 캡션에 추가</button>`;
     }
@@ -472,12 +521,8 @@
     
     async function regenerateCaption() {
       const aiOutput = document.getElementById('ai-output');
-      if (!tryUseFreeQuota('aiGenerations')) return;
-      const fallbackSamples = [
-        `봄날 햇살처럼 따스한 손편지 💌\n\n오늘은 캘리그래피로 마음을 전하는 시간을 가져봤어요. 한 글자 한 글자에 담긴 정성이 누군가에겐 큰 위로가 되길 ☘️\n\n#캘리그래피 #손글씨 #감성캘리 #봄캘리 #손편지`,
-        `잔잔한 오후, 펜 끝에서 피어나는 한 줄 ✨\n\n바쁜 일상 속에서도 잠시 멈추고 손글씨로 마음을 정리하는 시간. 오늘은 어떤 글귀를 적어볼까요? 💭\n\n#감성글귀 #손글씨일상 #캘리그래피 #힐링타임 #작가의방`,
-        `봄이 오면 글씨도 피어나요 🌸\n\n이번 주는 봄 시리즈를 준비했어요. 따스한 톤과 부드러운 곡선으로, 보는 것만으로도 마음이 풀어지는 작품 💛\n\n#봄감성 #캘리그래피작가 #손편지 #봄작품 #힐링`,
-      ];
+      if (!beginAI('post')) return;
+
       
       // 업로드된 이미지가 있으면 base64로 추출
       let imageBase64 = null;
@@ -489,27 +534,29 @@
         imageBase64 = parts[1];
       }
       
-      const originalText = aiOutput.textContent;
+      const { storeName, category, region, mainOffer, targetCustomer, description } = state.settings;
       aiOutput.innerHTML = '<span style="opacity:.7;">✨ AI가 캡션을 생성 중...</span>';
       
       try {
         const res = await fetch('/api/caption', {
+          signal: AbortSignal.timeout(45000),
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ tone: state.tone, image: imageBase64, imageType }),
+          body: JSON.stringify({ storeName, category, region, mainOffer, targetCustomer, description, tone: state.tone, image: imageBase64, imageType }),
         });
         if (!res.ok) {
           const err = await res.json().catch(() => ({}));
           throw new Error(err.error || 'API error');
         }
         const data = await res.json();
-        aiOutput.textContent = data.caption || fallbackSamples[0];
+        if (!data.caption?.trim()) throw new Error('Empty caption');
+        aiOutput.textContent = data.caption;
         toast('✨ AI 캡션 생성 완료!');
+        finishAI('post', true);
       } catch (e) {
-        // 로컬 / API 실패 시 샘플 fallback
-        const idx = Math.floor(Math.random() * fallbackSamples.length);
-        aiOutput.textContent = fallbackSamples[idx];
-        toast('💡 샘플 캡션 (API 없음 / 로컬 모드)');
+        finishAI('post', false);
+        aiOutput.textContent = 'AI 캡션을 가져오지 못했어요. 잠시 후 다시 시도해 주세요.';
+        toast('AI 응답 없음 · 횟수 차감 없음');
       }
     }
     function copyCaption() {
@@ -537,7 +584,7 @@
     }
 
     function getEunbitPilotMessage() {
-      return `은빛캘리 파일럿 테스트 안내\n\n안녕하세요. 지금 Bloom 파일럿 버전을 은빛캘리 기준으로 먼저 테스트할 수 있게 준비해두었습니다.\n\n아래 바로 체험 링크를 열면 [딸깍 만들기]의 [은빛캘리 샘플]과 [원데이 클래스 모집] 내용이 자동으로 준비됩니다.\n\n그다음 [딸깍 키트 생성]을 눌러 인스타그램 캡션, 네이버 플레이스 소식, 쿠폰 문안, 리뷰 답글이 실제로 쓸 만한지 봐주세요.\n\n바로 체험 링크: ${EUNBIT_DIRECT_DEMO_URL}\n전체 설명 보기: https://eunbit-marketing.vercel.app/#proposal\n\n확인해주시면 좋은 것\n1. 문안이 은빛캘리 말투와 맞는지\n2. 네이버 플레이스에 복사해서 쓰기 편한지\n3. 월 9,900원이라면 계속 쓸 만한지`;
+      return `은빛캘리 파일럿 테스트 안내\n\n안녕하세요. 지금 Bloom 파일럿 버전을 은빛캘리 기준으로 먼저 테스트할 수 있게 준비해두었습니다.\n\n아래 바로 체험 링크를 열면 [딸깍 만들기]의 [은빛캘리 샘플]과 [원데이 클래스 모집] 내용이 자동으로 준비됩니다.\n\n그다음 [딸깍 키트 생성]을 눌러 인스타그램 캡션, 네이버 플레이스 소식, 쿠폰 문안, 리뷰 답글이 실제로 쓸 만한지 봐주세요.\n\n각 문안 아래에서 평가를 고른 뒤 [평가 요약 복사]를 눌러 이 대화에 붙여넣어 주세요. 평가는 자동 전송되지 않아요.\n\n바로 체험 링크: ${EUNBIT_DIRECT_DEMO_URL}\n전체 설명 보기: https://eunbit-marketing.vercel.app/#proposal\n\n확인해주시면 좋은 것\n1. 문안이 은빛캘리 말투와 맞는지\n2. 네이버 플레이스에 복사해서 쓰기 편한지\n3. 월 9,900원이라면 계속 쓸 만한지`;
     }
 
     function copyEunbitPilotMessage() {
@@ -586,7 +633,7 @@
     function getDefaultPilotFollowUpDate() {
       const date = new Date();
       date.setDate(date.getDate() + 3);
-      return date.toISOString().slice(0, 10);
+      return localDateKey(date);
     }
 
     function formatPilotLaunchDate(value) {
@@ -617,7 +664,7 @@
     function getPilotActionProgress() {
       const summary = getPilotRatingSummary();
       const launch = state.pilotLaunch || defaultState.pilotLaunch;
-      const sent = Boolean(launch.sentAt) || ['sent', 'testing', 'feedback'].includes(launch.status);
+      const sent = ['sent', 'testing', 'feedback'].includes(launch.status);
       const testing = ['testing', 'feedback'].includes(launch.status) || summary.pilotRatings.length > 0;
       const enoughRatings = summary.pilotRatings.length >= 3;
       const completeCount = [sent, testing, enoughRatings].filter(Boolean).length;
@@ -640,11 +687,11 @@
           title: '사장님 체험 확인하기',
           body: '딸깍 키트 생성까지 눌러봤는지 확인하고, 어렵다면 통화 없이도 따라 할 수 있게 안내합니다.',
           complete: testing,
-          status: testing ? '확인 중' : '대기',
+          status: testing ? '확인' : '대기',
         },
         {
-          title: '실제 평가 3건 받기',
-          body: '인스타그램, 네이버 플레이스, 쿠폰, 리뷰 답글 중 최소 3개 결과에 평가를 남기게 합니다.',
+          title: 'AI 문안 평가 3건 확인하기',
+          body: '사장님에게 받은 평가 요약을 아래에서 등록해 주세요. 예시 문안은 집계에서 제외합니다.',
           complete: enoughRatings,
           status: `${summary.pilotRatings.length}/3건`,
         },
@@ -670,34 +717,33 @@
     }
 
     function updatePilotLaunchStatus(value) {
-      state.pilotLaunch.status = PILOT_LAUNCH_STATUS[value] ? value : 'ready';
-      if (state.pilotLaunch.status === 'sent' && !state.pilotLaunch.sentAt) state.pilotLaunch.sentAt = new Date().toISOString();
-      saveState();
+      const status = Object.hasOwn(PILOT_LAUNCH_STATUS, value) ? value : 'ready';
+      const sentAt = status === 'ready' ? '' : state.pilotLaunch.sentAt || new Date().toISOString();
+      const saved = commitChanges({ pilotLaunch: { ...state.pilotLaunch, status, sentAt } });
       renderPilotLaunchTracker();
+      if (!saved) return;
       renderPilotActionChecklist();
       toast(`파일럿 상태를 '${PILOT_LAUNCH_STATUS[state.pilotLaunch.status].label}'로 저장했어요`);
     }
 
     function updatePilotFollowUpDate(value) {
-      state.pilotLaunch.followUpDate = value || '';
-      saveState();
+      const saved = commitChanges({ pilotLaunch: { ...state.pilotLaunch, followUpDate: value || '' } });
       renderPilotLaunchTracker();
+      if (!saved) return;
       renderPilotActionChecklist();
       toast(value ? '후속 연락 날짜를 저장했어요' : '후속 연락 날짜를 비웠어요');
     }
 
     function markEunbitPilotSent() {
-      state.pilotLaunch.status = 'sent';
-      state.pilotLaunch.sentAt = new Date().toISOString();
-      if (!state.pilotLaunch.followUpDate) state.pilotLaunch.followUpDate = getDefaultPilotFollowUpDate();
-      saveState();
+      const followUpDate = state.pilotLaunch.followUpDate || getDefaultPilotFollowUpDate();
+      if (!commitChanges({ pilotLaunch: { status: 'sent', sentAt: new Date().toISOString(), followUpDate } })) return;
       renderPilotLaunchTracker();
       renderPilotActionChecklist();
-      toast('은빛캘리 링크 발송 완료로 기록했어요. 3일 뒤 후속 연락도 잡았습니다.');
+      toast(`발송 완료로 기록했어요. 후속 연락은 ${formatPilotLaunchDate(followUpDate)}입니다.`);
     }
 
     function copyPilotFollowUpMessage() {
-      const text = `은빛캘리 Bloom 파일럿 확인 질문\n\n써보신 뒤 편하게 아래 3가지만 알려주세요.\n\n1. 만들어진 문안이 은빛캘리 말투와 실제 홍보 내용에 맞았나요?\n2. 네이버 플레이스와 인스타그램에 복사해서 쓰기 편했나요?\n3. 월 9,900원이라면 계속 사용할 의향이 있나요?\n\n좋았던 점이나 불편했던 점도 한 줄만 남겨주시면 다음 개선에 바로 반영하겠습니다.`;
+      const text = `은빛캘리 Bloom 파일럿 확인 질문\n\n[평가 요약 복사]로 복사한 내용을 이 대화에 붙여넣어 주세요.\n\n써보신 뒤 편하게 아래 3가지만 알려주세요.\n\n1. 만들어진 문안이 은빛캘리 말투와 실제 홍보 내용에 맞았나요?\n2. 네이버 플레이스와 인스타그램에 복사해서 쓰기 편했나요?\n3. 월 9,900원이라면 계속 사용할 의향이 있나요?\n\n좋았던 점이나 불편했던 점도 한 줄만 남겨주시면 다음 개선에 바로 반영하겠습니다.`;
       navigator.clipboard.writeText(text)
         .then(() => toast('📋 파일럿 후속 질문을 복사했어요'))
         .catch(() => toast('복사 권한을 확인해주세요'));
@@ -732,20 +778,17 @@
     function saveDraft() {
       const cap = document.getElementById('caption-final').value;
       if (!cap.trim()) { toast('✍️ 캡션을 먼저 입력해주세요'); return; }
-      state.drafts.push({ id: Date.now(), caption: cap, tone: state.tone, category: state.category, createdAt: new Date().toISOString() });
-      saveMarketingDraft({ channel: '인스타그램', text: cap, source: '게시물 작성', status: 'draft', silent: true });
-      saveState();
-      toast(`💾 임시저장 완료 (총 ${state.drafts.length}개)`);
+      saveMarketingDraft({ channel: '인스타그램', text: cap, source: '게시물 작성' });
     }
     async function publishPost() {
       const cap = document.getElementById('caption-final').value;
       if (!cap.trim()) { toast('✍️ 캡션을 입력해주세요'); return; }
       try {
         await navigator.clipboard.writeText(cap);
-        saveMarketingDraft({ channel: '인스타그램', text: cap, source: '게시물 작성 복사', status: 'copied', silent: true });
+        if (!saveMarketingDraft({ channel: '인스타그램', text: cap, source: '게시물 작성 복사', status: 'copied', silent: true })) return;
         toast('📋 문안을 복사하고 저장했어요. 실제 업로드는 인스타그램에서 직접 진행해주세요.');
       } catch {
-        saveMarketingDraft({ channel: '인스타그램', text: cap, source: '게시물 작성 저장', status: 'draft', silent: true });
+        if (!saveMarketingDraft({ channel: '인스타그램', text: cap, source: '게시물 작성 저장', status: 'draft', silent: true })) return;
         toast('🗂️ 문안을 저장했어요. 복사가 안 되면 저장함에서 다시 복사해주세요.');
       }
     }
@@ -780,12 +823,9 @@
       const initialTab = validTabs.has(hashTab) ? hashTab : state.currentTab;
       if (validTabs.has(initialTab)) switchTab(initialTab);
 
-      const directDemoParams = new URLSearchParams(window.location.search);
-      const directDemoScenario = directDemoParams.get('scenario');
-      const isDirectPilotDemo = directDemoParams.get('pilot') === 'eunbit' && STUDIO_PILOT_SCENARIOS.eunbit[directDemoScenario];
-      if (isDirectPilotDemo) {
-        const eunbitModeButton = document.querySelector('[data-studio-scenario-mode="eunbit"]');
-        setStudioScenarioMode('eunbit', eunbitModeButton);
+      const directDemoScenario = getDirectPilotScenario();
+      if (directDemoScenario) {
+        setStudioScenarioMode('eunbit');
         switchTab('ai');
         applyStudioScenario(directDemoScenario);
         const status = document.getElementById('studio-scenario-status');
@@ -857,6 +897,7 @@
       renderDraftQueue();
       renderTodayTasks();
       syncStudioMoodUI();
+      renderPilotReturn();
       syncStorageViewUI();
       updateMobilePreview();
       renderUsageWidgets();
@@ -864,8 +905,8 @@
       renderPilotLaunchTracker();
       renderPilotActionChecklist();
       renderPilotEvidenceDashboard();
-      if (!state.onboardingComplete && state.currentTab !== 'proposal' && !isDirectPilotDemo) setTimeout(showOnboarding, 500);
-      console.log('🌸 Bloom Dashboard v2.3 ready! — 다크모드 12조합 + WCAG AA + 키보드 단축키 + 스켈레톤');
+      if (!state.onboardingComplete && state.currentTab !== 'proposal' && !directDemoScenario) setTimeout(showOnboarding, 500);
+      console.log('Bloom v0.6.25 ready');
     });
 
     // ===== ONBOARDING =====
@@ -946,6 +987,7 @@
       syncToneAcrossUI(tone);
       state.onboardingComplete = true;
       state.onboardingDrafts = generateStarterDrafts({ store, category, region, tone, offer, target });
+      restoreSettingsForm();
       saveState();
 
       applyStarterDrafts();
@@ -1009,7 +1051,7 @@
           ${renderOnboardingResultCard('네이버 플레이스', drafts.naverText)}
           ${renderOnboardingResultCard('이번 주 계획', drafts.ideaText)}
         </div>
-        <div class="onboarding-note">저장함에 넣으면 Free 저장함 사용량 3개가 차감돼요. 파일럿 고객에게 유료 전환 기준을 보여주기 위한 v0.5 흐름입니다.</div>
+        <div class="onboarding-note">첫 문안은 예시 템플릿입니다. 저장 시 이번 달 저장 한도에서 3개를 사용해요.</div>
         <div class="onboarding-actions">
           <button class="btn btn-secondary" onclick="closeModal(); switchTab('ai'); applyStarterDrafts();">AI에서 수정하기</button>
           <button class="btn btn-primary" onclick="saveStarterDraftsToQueue()">저장함에 넣고 시작</button>
@@ -1033,7 +1075,8 @@
         { channel: '네이버 플레이스', text: drafts.naverText, source: '3분 온보딩' },
         { channel: '주간 계획', text: drafts.ideaText, source: '3분 온보딩' },
       ];
-      const saved = items.map(item => saveMarketingDraft({ ...item, silent: true })).filter(Boolean);
+      const saved = saveDraftBatch(items);
+      if (!saved) return;
       closeModal();
       switchTab('schedule');
       renderDraftQueue();
@@ -1100,28 +1143,36 @@
       }
     }
     
+    function setPlanEdit(id) {
+      editingPlanId = id;
+      state.activeDraftId = null;
+      document.getElementById('cancel-plan-edit').hidden = id === null;
+      document.querySelectorAll('[data-plan-action]').forEach(el => {
+        el.textContent = id === null ? '계획 저장' : '수정 저장';
+      });
+    }
+
+    function cancelPlanEdit() {
+      setPlanEdit(null);
+      document.getElementById('schedule-caption').value = '';
+      updateMobilePreview();
+    }
+
     function editScheduled(id) {
       const post = state.scheduledPosts.find(p => p.id === id);
       if (!post) return;
       closeModal();
-      // 폼에 값 채우기
+      setPlanEdit(id);
+      const [year, month, day] = post.date.split('-').map(Number);
+      state.calDate = new Date(year, month - 1, 1);
+      state.selectedDay = day;
       document.getElementById('schedule-caption').value = post.caption;
-      document.getElementById('schedule-time').value = post.time;
-      // 시간 디스플레이 동기화
-      const [h, mm] = post.time.split(':').map(Number);
-      const ampm = h < 12 ? '오전' : '오후';
-      const h12 = h === 0 ? 12 : h > 12 ? h - 12 : h;
-      document.getElementById('time-display').textContent = `${ampm} ${h12}:${String(mm).padStart(2, '0')}`;
-      // 삭제 후 (편집 = 삭제 + 새로 저장)
-      state.scheduledPosts = state.scheduledPosts.filter(p => p.id !== id);
-      saveState();
-      renderScheduledPosts();
+      selectTime(post.time);
       renderCalendar();
       updateMobilePreview();
-      toast('✏️ 편집 모드 — 수정 후 다시 예약해주세요');
-      // 폼으로 스크롤
       document.getElementById('schedule-caption').scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
+
     function prevMonth() { state.calDate.setMonth(state.calDate.getMonth() - 1); state.selectedDay = null; renderCalendar(); }
     function nextMonth() { state.calDate.setMonth(state.calDate.getMonth() + 1); state.selectedDay = null; renderCalendar(); }
     
@@ -1133,7 +1184,7 @@
         return;
       }
       c.innerHTML = state.scheduledPosts.map(p => {
-        const dt = new Date(p.date);
+        const dt = new Date(p.date + 'T00:00:00');
         const m = String(dt.getMonth() + 1).padStart(2, '0');
         const d = String(dt.getDate()).padStart(2, '0');
         // [hotfix] XSS 방지 — 캡션 이스케이프 (selectDay 모달과 일관성 통일)
@@ -1155,38 +1206,61 @@
       }).join('');
     }
     function deleteScheduled(id) {
-      state.scheduledPosts = state.scheduledPosts.filter(p => p.id !== id);
-      saveState(); // [hotfix] 삭제 영속화 — 새로고침해도 복원 안 됨
-      renderScheduledPosts();
-      renderCalendar();
-      toast('🗑️ 삭제됐어요');
-    }
-    function schedulePost() {
-      const cap = document.getElementById('schedule-caption').value;
-      if (!cap.trim()) { toast('✍️ 캡션을 입력해주세요'); return; }
-      if (!state.selectedDay) { toast('📅 날짜를 선택해주세요'); return; }
-      if (!tryUseFreeQuota('scheduledPlans')) return;
-      const y = state.calDate.getFullYear();
-      const m = state.calDate.getMonth() + 1;
-      const time = document.getElementById('schedule-time').value;
-      state.scheduledPosts.push({
-        id: Date.now(),
-        date: `${y}-${String(m).padStart(2, '0')}-${String(state.selectedDay).padStart(2, '0')}`,
-        time, caption: cap,
-      });
-      if (state.activeDraftId) {
-        const draft = state.weeklyDrafts?.find(d => d.id === state.activeDraftId);
-        if (draft) draft.status = 'scheduled';
-        state.activeDraftId = null;
+      const post = state.scheduledPosts.find(p => p.id === id);
+      if (!post) return;
+      const scheduledPosts = state.scheduledPosts.filter(p => p.id !== id);
+      const changes = { scheduledPosts };
+      if (post.draftId && !scheduledPosts.some(p => p.draftId === post.draftId)) {
+        changes.weeklyDrafts = state.weeklyDrafts.map(d =>
+          d.id === post.draftId && d.status === 'scheduled' ? { ...d, status: 'draft' } : d);
       }
-      saveState(); // [hotfix] 예약 영속화 — 새로고침해도 유지
-      document.getElementById('schedule-caption').value = '';
+      if (!commitChanges(changes)) return;
+      if (editingPlanId === id) cancelPlanEdit();
+      renderScheduledPosts();
+      renderDraftQueue();
+      renderTodayTasks();
+      renderCalendar();
+      toast('계획을 삭제했어요');
+    }
+
+    function schedulePost() {
+      const caption = document.getElementById('schedule-caption').value.trim();
+      if (!caption) return toast('캡션을 입력해주세요');
+      if (!state.selectedDay) return toast('날짜를 선택해주세요');
+      const editing = editingPlanId !== null;
+      const original = state.scheduledPosts.find(p => p.id === editingPlanId);
+      if (editing && !original) return toast('수정할 계획을 찾을 수 없어요.');
+      if (!editing && !canUseQuota('scheduledPlans')) return;
+      const date = new Date(state.calDate);
+      date.setDate(state.selectedDay);
+      const post = {
+        ...original,
+        id: editing ? original.id : Date.now(),
+        draftId: editing ? original.draftId : state.activeDraftId,
+        date: localDateKey(date),
+        time: document.getElementById('schedule-time').value,
+        caption,
+      };
+      const scheduledPosts = editing
+        ? state.scheduledPosts.map(p => p.id === editingPlanId ? post : p)
+        : [...state.scheduledPosts, post];
+      const changes = { scheduledPosts, activeDraftId: null };
+      if (!editing) changes.usage = nextUsage('scheduledPlans', 1);
+      if (state.activeDraftId) {
+        changes.weeklyDrafts = state.weeklyDrafts.map(d =>
+          d.id === state.activeDraftId ? { ...d, status: 'scheduled' } : d);
+      }
+      if (!commitChanges(changes)) return;
+      cancelPlanEdit();
       renderScheduledPosts();
       renderMarketingKits();
       renderDraftQueue();
+      renderUsageWidgets();
+      renderTodayTasks();
       renderCalendar();
-      toast('📅 예약 계획을 저장했어요. 실제 자동 발행은 계정 연동 이후 제공됩니다.');
+      toast('예약 계획을 저장했어요. 게시물은 직접 올려주세요.');
     }
+
     function previewSchedule(input) {
       if (input.files[0]) {
         const reader = new FileReader();
@@ -1207,52 +1281,41 @@
       if (!Array.isArray(state.marketingKits)) state.marketingKits = [];
     }
 
-    function saveMarketingDraft({ channel, text, source = 'AI 도구', status = 'draft', silent = false }) {
-      if (!text || !text.trim()) { toast('저장할 문안이 아직 없어요'); return null; }
-      if (!tryUseFreeQuota('savedDrafts')) return null;
-      ensureDraftQueue();
-      const draft = {
-        id: Date.now() + Math.floor(Math.random() * 1000),
-        channel,
-        text: text.trim(),
-        source,
-        status,
-        createdAt: new Date().toISOString(),
-      };
-      state.weeklyDrafts.unshift(draft);
-      saveState();
-      renderDraftQueue();
-      renderTodayTasks();
-      if (!silent) toast('🗂️ 이번 주 문안 저장함에 넣었어요');
-      return draft;
+    function saveMarketingDraft(item) {
+      const saved = saveDraftBatch([item]);
+      return saved ? saved[0] : null;
     }
 
-    function saveMarketingKitBundle(kit, draftIds = []) {
-      if (!kit) return null;
+    function saveDraftBatch(items, kit = null) {
+      if (items.some(item => !item.text?.trim())) {
+        toast('저장할 문안이 아직 없어요');
+        return null;
+      }
+      if (!canUseQuota('savedDrafts', items.length)) return null;
       ensureDraftQueue();
-      const bundle = normalizeMarketingKit(kit);
-      const item = {
-        id: Date.now() + 7,
-        title: bundle.title,
-        createdAt: new Date().toISOString(),
-        instagram: bundle.instagram,
-        naver: bundle.naver,
-        coupon: bundle.coupon,
-        reviewReply: bundle.reviewReply,
-        visualDirection: bundle.visualDirection,
-        bgmSuggestion: bundle.bgmSuggestion,
-        bestTime: bundle.bestTime,
-        checklist: bundle.checklist,
-        bannerTemplates: bundle.bannerTemplates,
-        draftIds,
-        status: 'ready',
+      const createdAt = new Date().toISOString();
+      const id = Math.max(Date.now(), ...state.weeklyDrafts.map(row => row.id + 1));
+      const drafts = items.map(({ channel, text, source = 'AI 도구', status = 'draft' }, i) => ({
+        id: id + i, channel, text: text.trim(), source, status, createdAt,
+      }));
+      const changes = {
+        weeklyDrafts: [...drafts, ...state.weeklyDrafts],
+        usage: nextUsage('savedDrafts', drafts.length),
       };
-      state.marketingKits.unshift(item);
-      state.marketingKits = state.marketingKits.slice(0, 12);
-      saveState();
-      renderMarketingKits();
+      if (kit) {
+        const bundle = {
+          ...kit, id: id + drafts.length, createdAt,
+          draftIds: drafts.map(row => row.id), status: 'ready',
+        };
+        changes.marketingKits = [bundle, ...state.marketingKits].slice(0, 12);
+      }
+      if (!commitChanges(changes)) return null;
+      renderUsageWidgets();
+      renderDraftQueue();
+      if (kit) renderMarketingKits();
       renderTodayTasks();
-      return item;
+      if (items.length === 1 && !items[0].silent) toast('이번 주 문안 저장함에 넣었어요');
+      return drafts;
     }
 
     function getMarketingKitBundleText(kit) {
@@ -1291,7 +1354,7 @@
           <article class="kit-card">
             <div class="kit-card-head">
               <div>
-                <span class="kit-badge">⚡ 딸깍 키트</span>
+                <span class="kit-badge">${kit.generation === 'example' ? '예시 문안' : '딸깍 키트'}</span>
                 <div class="kit-title">${escapeHtml(kit.title || '마케팅 키트')}</div>
               </div>
               <span class="kit-date">${dateLabel}</span>
@@ -1358,6 +1421,7 @@
     function useMarketingKitInstagram(id) {
       const kit = findMarketingKit(id);
       if (!kit) return;
+      setPlanEdit(null);
       const text = `${kit.instagram?.caption || ''}\n\n${(kit.instagram?.hashtags || []).join(' ')}`.trim();
       const scheduleCaption = document.getElementById('schedule-caption');
       if (scheduleCaption) scheduleCaption.value = text;
@@ -1521,10 +1585,10 @@
       ensureDraftQueue();
       const draft = state.weeklyDrafts.find(d => d.id === id);
       if (!draft) return;
+      setPlanEdit(null);
       const scheduleCaption = document.getElementById('schedule-caption');
       if (scheduleCaption) scheduleCaption.value = draft.text;
       state.activeDraftId = id;
-      markDraftStatus(id, 'scheduled', false);
       updateMobilePreview();
       switchTab('schedule');
       toast('📅 예약 계획에 문안을 넣었어요');
@@ -1580,7 +1644,7 @@
       const kitCount = state.marketingKits?.length || 0;
       const draftCount = drafts.filter(d => (d.status || 'draft') === 'draft').length;
       const copiedCount = drafts.filter(d => d.status === 'copied').length;
-      const scheduledCount = state.scheduledPosts?.length || 0;
+      const scheduledCount = state.scheduledPosts.filter(post => post.date >= localDateKey()).length;
       const tasks = [
         {
           kicker: '1순위',
@@ -1611,7 +1675,7 @@
           <div class="today-task-desc">${task.desc}</div>
           <button onclick="switchTab('${task.tab}')">${task.action}</button>
         </article>`).join('');
-      if (count) count.textContent = `${draftCount + copiedCount + scheduledCount + kitCount}개 대기`;
+      if (count) count.textContent = `초안 ${draftCount}개 · 예정 ${scheduledCount}개`;
     }
     
     // ===== ANALYTICS =====
@@ -1766,9 +1830,18 @@
       openModal('⌨️ 키보드 단축키', html);
     }
 
+    function renderStoreIdentity() {
+      const name = state.settings.storeName || '내 매장';
+      document.querySelectorAll('.user-name, .workspace-sub').forEach(el => { el.textContent = name; });
+      document.querySelectorAll('.phone-name, .phone-caption-text b').forEach(el => {
+        el.textContent = state.settings.instagram || name;
+      });
+    }
+
     function saveSettings() {
       applySettingsForm();
-      saveState();
+      renderStoreIdentity();
+      if (!saveState()) return toast('매장 정보를 이 브라우저에 저장하지 못했어요.', 'error');
       toast('💾 설정이 저장됐어요');
     }
     function scrollToSettings(id, el) {
@@ -1787,7 +1860,7 @@
       document.getElementById('time-display').textContent = `${ampm} ${h12}:${String(m).padStart(2, '0')}`;
       // 모든 칩 deselect 후 클릭한 칩만 selected
       document.querySelectorAll('.time-chip-ai, .time-chip-quick').forEach(c => c.classList.remove('selected'));
-      el.classList.add('selected');
+      el?.classList.add('selected');
       // 직접 설정 select도 동기화
       document.getElementById('time-ampm').value = h < 12 ? 'AM' : 'PM';
       document.getElementById('time-hour').value = h12;
@@ -1823,8 +1896,9 @@
       ensurePilotFeedback();
       const store = escapeHtml(state.settings.storeName || '');
       const category = escapeHtml(state.settings.category || state.category || '');
-      openModal('🧪 파일럿 신청/피드백', `
+      openModal('파일럿 의견 메모', `
         <div class="feedback-form">
+          <p class="pilot-evidence-empty">이 브라우저에만 저장돼요. 신청이나 의견이 자동으로 전송되지 않습니다.</p>
           <div class="feedback-grid">
             <label class="feedback-field">
               <span class="feedback-label">매장명</span>
@@ -1877,12 +1951,10 @@
         note: document.getElementById('pilot-note')?.value.trim() || '',
         createdAt: new Date().toISOString(),
       };
-      state.pilotFeedback.unshift(item);
-      state.pilotFeedback = state.pilotFeedback.slice(0, 30);
-      saveState();
+      if (!commitChanges({ pilotFeedback: [item, ...state.pilotFeedback].slice(0, 30) })) return;
       renderPilotFeedbackPanel();
       closeModal();
-      toast('💬 파일럿 피드백을 저장했어요. 다음 개선에 반영할게요.');
+      toast('의견을 이 브라우저에 저장했어요.');
     }
 
     function formatPilotFeedbackDate(value) {
@@ -1908,7 +1980,8 @@
         '',
         `- 생성일: ${new Date().toLocaleString('ko-KR')}`,
         `- 총 응답: ${items.length}건`,
-        `- 실제 파일럿 결과 평가: ${pilotRatings.length}건`,
+        `- 직접 확인한 AI 문안 평가: ${pilotRatings.length}건 (고객 수 아님)`,
+        `- 링크 체험: ${summary.linkRatings.length}건 · 받은 예시: ${summary.examples.length}건 (추천 제외)`,
         `- 내부 테스트 결과 평가: ${internalRatings.length}건`,
         `- 파일럿 실행 체크리스트: ${getPilotActionProgress().completeCount}/3 완료`,
         `- 파일럿 상태: ${PILOT_LAUNCH_STATUS[state.pilotLaunch?.status]?.label || '발송 전'}`,
@@ -1931,7 +2004,7 @@
       if (ratings.length) {
         const recommendation = getPilotRecommendation(summary);
         const ratingLabels = { ready: '바로 사용', edit: '조금 수정', retry: '다시 생성' };
-        const sourceLabels = { pilot: '실제 파일럿', internal: '내부 테스트' };
+        const sourceLabels = { received: '수신 확인', pilot: '링크 체험', internal: '내부 테스트' };
         const counts = pilotRatings.reduce((result, item) => {
           result[item.rating] = (result[item.rating] || 0) + 1;
           return result;
@@ -1949,8 +2022,9 @@
         );
         ratings.slice(0, 20).forEach((item, index) => {
           const reasonText = item.reason ? ` · 이유: ${item.reason}` : '';
-          const source = item.source === 'pilot' ? 'pilot' : 'internal';
-          lines.push(`- ${index + 1}. **[${sourceLabels[source]}] ${item.channel}** · ${ratingLabels[item.rating] || item.rating}${reasonText} · ${item.topic || '주제 미입력'} · ${formatPilotFeedbackDate(item.createdAt)}`);
+          const source = sourceLabels[item.source] || sourceLabels.internal;
+          const type = item.generation === 'example' ? ' · 예시' : '';
+          lines.push(`- ${index + 1}. **[${source}${type}] ${item.channel}** · ${ratingLabels[item.rating]}${reasonText} · ${item.topic || item.kitId || '주제 미입력'} · ${formatPilotFeedbackDate(item.createdAt)}`);
         });
         lines.push('');
       }
@@ -1977,16 +2051,17 @@
 
     function downloadPilotFeedbackJson() {
       ensurePilotFeedback();
+      const { summary, completeCount, sent, testing, enoughRatings } = getPilotActionProgress();
       const payload = {
         exportedAt: new Date().toISOString(),
         product: 'Bloom',
-        version: 'v0.6.24',
+        version: 'v0.6.25',
         count: state.pilotFeedback.length,
         feedback: state.pilotFeedback,
-        kitRatings: (Array.isArray(state.kitRatings) ? state.kitRatings : []).map(item => ({
-          ...item,
-          source: item.source === 'pilot' ? 'pilot' : 'internal',
-        })),
+        kitRatings: summary.ratings.map(item => ({ ...item, source: item.source || 'internal' })),
+        confirmedAiCount: summary.pilotRatings.length,
+        checklist: { completeCount, sent, testing, enoughRatings },
+        recommendation: getPilotRecommendation(summary),
       };
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -2007,8 +2082,7 @@
         return;
       }
       if (!confirm('저장된 파일럿 피드백을 모두 지울까요? 내보내기 후 정리할 때만 사용해주세요.')) return;
-      state.pilotFeedback = [];
-      saveState();
+      if (!commitChanges({ pilotFeedback: [] })) return;
       renderPilotFeedbackPanel();
       toast('파일럿 피드백 기록을 비웠어요');
     }
@@ -2018,7 +2092,7 @@
       if (!panel) return;
       ensurePilotFeedback();
       const items = state.pilotFeedback || [];
-      const ratings = Array.isArray(state.kitRatings) ? state.kitRatings : [];
+      const { ratings } = getPilotRatingSummary();
       panel.innerHTML = `
         <div class="pilot-feedback-head">
           <strong>파일럿 피드백 기록</strong>
@@ -2042,9 +2116,13 @@
     }
 
     function getPilotRatingSummary() {
-      const ratings = Array.isArray(state.kitRatings) ? state.kitRatings : [];
-      const pilotRatings = ratings.filter(item => item.source === 'pilot');
-      const internalRatings = ratings.filter(item => item.source !== 'pilot');
+      const local = (Array.isArray(state.kitRatings) ? state.kitRatings : []).filter(PilotRatings.valid);
+      const received = (Array.isArray(state.receivedRatings) ? state.receivedRatings : []).filter(PilotRatings.valid);
+      const pilotRatings = received.filter(item => item.generation === 'ai');
+      const examples = received.filter(item => item.generation !== 'ai');
+      const linkRatings = local.filter(item => item.source === 'pilot');
+      const internalRatings = local.filter(item => item.source !== 'pilot');
+      const ratings = [...received, ...local];
       const ratingCounts = { ready: 0, edit: 0, retry: 0 };
       const channelCounts = {};
       const reasonCounts = {};
@@ -2061,7 +2139,7 @@
         return bRisk - aRisk || b[1].total - a[1].total;
       });
       const reasons = Object.entries(reasonCounts).sort((a, b) => b[1] - a[1]);
-      return { ratings, pilotRatings, internalRatings, ratingCounts, channels, reasons };
+      return { ratings, received, linkRatings, examples, pilotRatings, internalRatings, ratingCounts, channels, reasons };
     }
 
     function getPilotRecommendation(summary) {
@@ -2092,26 +2170,16 @@
       const dashboard = document.getElementById('pilot-evidence-dashboard');
       if (!dashboard) return;
       const summary = getPilotRatingSummary();
-      const { pilotRatings, internalRatings, ratingCounts, channels, reasons } = summary;
-      if (!pilotRatings.length) {
-        dashboard.innerHTML = `
-          <div class="pilot-evidence-head">
-            <div><div class="breadcrumb">파일럿 근거</div><h2 class="section-title">실제 파일럿 평가를 기다리고 있어요</h2></div>
-            <span class="pilot-evidence-total">파일럿 0건 · 내부 ${internalRatings.length}건</span>
-          </div>
-          <p class="pilot-evidence-empty">내부 테스트 평가는 기능 확인용으로만 보관하며 개선 추천 근거에 포함하지 않습니다. 은빛캘리 사장님이 전용 파일럿 링크에서 평가를 남기면 실제 근거가 이곳에 정리됩니다.</p>
-          <div class="pilot-feedback-actions">
-            <button class="btn btn-secondary" onclick="copyPilotFeedbackReport()">현재 리포트 복사</button>
-            <button class="btn btn-secondary" onclick="downloadPilotFeedbackJson()">JSON 저장</button>
-          </div>`;
-        return;
-      }
-      const recommendation = getPilotRecommendation(summary);
-      dashboard.innerHTML = `
+      const { pilotRatings, internalRatings, linkRatings, examples, ratingCounts, channels, reasons } = summary;
+      const head = `
         <div class="pilot-evidence-head">
-          <div><div class="breadcrumb">파일럿 근거</div><h2 class="section-title">평가가 다음 업데이트를 정해요</h2></div>
-          <span class="pilot-evidence-total">파일럿 ${pilotRatings.length}건 · 내부 ${internalRatings.length}건</span>
+          <h2 class="section-title">받은 AI 문안 평가 ${pilotRatings.length}건</h2>
+          <button class="btn btn-primary" onclick="showRatingImport()">받은 평가 등록</button>
         </div>
+        <p class="pilot-evidence-empty">직접 확인한 AI 평가 3건부터 개선을 제안해요. 건수는 문안 기준입니다. 자동 수집이나 본인 인증은 지원하지 않아요.</p>
+        <p class="pilot-evidence-empty">집계 제외 · 링크 체험 ${linkRatings.length}건 · 내부 테스트 ${internalRatings.length}건 · 받은 예시 ${examples.length}건</p>`;
+      const recommendation = getPilotRecommendation(summary);
+      dashboard.innerHTML = `${head}${pilotRatings.length ? `
         <div class="pilot-evidence-metrics">
           <article data-rating="ready"><strong>${ratingCounts.ready}</strong><span>바로 사용</span></article>
           <article data-rating="edit"><strong>${ratingCounts.edit}</strong><span>조금 수정</span></article>
@@ -2131,11 +2199,11 @@
             </div>
           </section>
         </div>
+        ` : ''}
         <div class="pilot-evidence-next" data-status="${recommendation.status}">
           <div><strong>다음 개선 추천</strong><em>${recommendation.label}</em></div>
           <span>${escapeHtml(recommendation.message)}</span>
           <small>규칙 기반 계산 · AI 호출 없음 · 추가 비용 없음</small>
-          <small>개선 추천은 실제 파일럿 평가만 계산하며 내부 테스트 평가는 제외합니다.</small>
         </div>
         <div class="pilot-feedback-actions">
           <button class="btn btn-primary" onclick="copyPilotFeedbackReport()">근거 리포트 복사</button>
@@ -2200,8 +2268,8 @@
     function showUserMenu() {
       openModal('👤 계정', `
         <div style="text-align: center; padding: 16px 0;">
-          <div style="width: 80px; height: 80px; border-radius: 50%; background: var(--grad-sunset); display: grid; place-items: center; color: white; font-size: 32px; font-weight: 800; margin: 0 auto 12px;">민</div>
-          <div style="font-size: 18px; font-weight: 700;">민지</div>
+          <div style="width: 80px; height: 80px; border-radius: 50%; background: var(--grad-sunset); display: grid; place-items: center; color: white; font-size: 32px; font-weight: 800; margin: 0 auto 12px;">B</div>
+          <div style="font-size: 18px; font-weight: 700;">${escapeHtml(state.settings.storeName || '내 매장')}</div>
           <div style="font-size: 12px; color: var(--sub); margin-top: 4px;">파일럿 매장 · Bloom Free 🌱</div>
         </div>
         <div style="display: flex; flex-direction: column; gap: 6px; margin-top: 8px;">
@@ -2218,7 +2286,7 @@
           <button class="dropdown-item" style="background: var(--bg); padding: 14px;">
             <span style="font-size: 22px;">🌸</span>
             <div style="text-align: left;">
-              <div style="font-weight: 700;">민지님 워크스페이스</div>
+              <div style="font-weight: 700;">내 매장 워크스페이스</div>
               <div style="font-size: 11px; color: var(--sub); margin-top: 2px;">현재 사용 중 · Free</div>
             </div>
             <span style="margin-left: auto; color: var(--purple);">✓</span>
@@ -2232,7 +2300,7 @@
       openModal('🌟 Bloom Pro', `
         <div style="background: var(--grad-rainbow); border-radius: 16px; padding: 20px; color: white; margin-bottom: 16px;">
           <div style="font-size: 14px; opacity: .9; font-weight: 700;">PILOT PACKAGE</div>
-          <div style="font-size: 28px; font-weight: 800; letter-spacing: -0.5px; margin: 4px 0;">월 9,900원</div>
+          <div style="font-size: 28px; font-weight: 800; margin: 4px 0;">월 9,900원 예정</div>
           <div style="font-size: 12px; opacity: .9;">인스타 + 네이버 플레이스 문안을 매주 바로 쓰게 정리</div>
         </div>
         <div class="plan-compare">
@@ -2245,16 +2313,16 @@
           </div>
           <div>
             <strong>Bloom Pro</strong>
-            <span>AI 생성 무제한</span>
-            <span>저장함·예약 계획 무제한</span>
+            <span>AI 생성 한도 확대 예정</span>
+            <span>저장함·예약 계획 한도 확대 예정</span>
             <span>주간 마케팅 플랜</span>
             <span>파일럿 우선 피드백 반영</span>
           </div>
         </div>
         <p style="font-size: 12px; color: var(--sub); line-height: 1.6; margin: 14px 0 0;">
-          결제 연동 전까지는 실제 과금 버튼이 아니라, 파일럿 고객이 가격과 기능 구성을 이해하는지 검증하는 화면이에요.
+          현재는 무료 체험 중입니다. 결제는 진행되지 않으며 출시 가격과 기능은 달라질 수 있어요.
         </p>
-        <button class="btn btn-primary" style="width: 100%; justify-content: center; margin-top: 16px;" onclick="closeModal(); toast('💳 결제 연동 전 파일럿 신청으로 기록할 예정이에요')">Pro 파일럿 신청</button>`);
+        <button class="btn btn-primary" style="width:100%;justify-content:center;margin-top:16px;" onclick="closeModal()">확인</button>`);
     }
     function logout() {
       if (confirm('정말 로그아웃 하시겠어요?')) {
@@ -2263,7 +2331,7 @@
       }
     }
     function deleteAccount() {
-      if (confirm('정말 계정을 삭제하시겠어요?\n모든 데이터가 사라지고 복구할 수 없어요.')) {
+      if (confirm('이 브라우저의 Bloom 기록을 모두 삭제할까요?\n모든 데이터가 사라지고 복구할 수 없어요.')) {
         if (confirm('한 번 더 확인할게요. 정말 진행할까요?')) {
           localStorage.removeItem(STORAGE_KEY);
           toast('🗑️ 모든 데이터가 삭제됐어요');
@@ -2372,6 +2440,7 @@
     let aiNaverResult = '';
     let aiNaverPackage = null;
     let aiMarketingKit = null;
+    let kitContext = null;
     let pendingKitRating = null;
     let aiTimeResult = '';
 
@@ -2386,6 +2455,7 @@
       const btn = document.getElementById(btnId);
       if (!btn) return;
       btn.classList.toggle('loading', loading);
+      btn.disabled = loading;
       btn.textContent = loading ? '⏳ 생성 중...' : defaultText;
     }
 
@@ -2401,8 +2471,8 @@
     const STUDIO_PILOT_SCENARIOS = {
       eunbit: {
         classIntro: {
-          topic: '의정부 은빛캘리 6월 캘리그래피 원데이 클래스 모집',
-          period: '6월 매주 토요일, 선착순 6명',
+          topic: '의정부 은빛캘리 캘리그래피 원데이 클래스 모집',
+          period: '매주 토요일 (일정 확인 필요)',
           benefit: '첫 수업 재료비 포함 안내',
           contact: '네이버 톡톡 또는 전화 예약',
           mood: '따뜻한',
@@ -2435,23 +2505,49 @@
       },
     };
 
-    function getStudioScenarioMode() {
-      return document.querySelector('.studio-scenario-mode button.active')?.dataset.studioScenarioMode || 'eunbit';
+    const EUNBIT_SAMPLE = {
+      storeName: '은빛캘리', region: '의정부', category: '공예', mainOffer: '캘리그래피 원데이 클래스',
+      brandTone: '따뜻한', targetCustomer: '취미를 찾는 동네 고객', description: '',
+    };
+
+    function getDirectPilotScenario() {
+      const params = new URLSearchParams(window.location.search);
+      const key = params.get('scenario');
+      return params.get('pilot') === 'eunbit' && Object.hasOwn(STUDIO_PILOT_SCENARIOS.eunbit, key) ? key : null;
     }
 
-    function setStudioScenarioMode(mode, el) {
+    function getStudioScenarioMode() {
+      return document.querySelector('.studio-scenario-mode button.active')?.dataset.studioScenarioMode || 'generic';
+    }
+
+    function setStudioScenarioMode(mode) {
+      const previousMode = getStudioScenarioMode();
       document.querySelectorAll('[data-studio-scenario-mode]').forEach(btn => {
         btn.classList.toggle('active', btn.dataset.studioScenarioMode === mode);
       });
-      if (el) el.classList.add('active');
+      const intro = document.querySelector('[data-studio-scenario="classIntro"]');
+      if (intro) intro.textContent = mode === 'generic' ? '예약·체험 안내' : '원데이 클래스 모집';
+      const sample = mode === 'eunbit';
+      document.querySelector('#studio-readiness strong').textContent = sample ? '은빛캘리 샘플' : '내 매장 반영';
+      document.querySelector('#studio-readiness span').textContent = sample
+        ? '예시 매장 정보로 만들어요. 내 매장 설정은 바뀌지 않아요.'
+        : '등록한 매장 정보로 문안을 만들어요.';
       const status = document.getElementById('studio-scenario-status');
-      if (status) {
-        const basics = getGenericScenarioBasics();
-        status.textContent = mode === 'generic'
-          ? `다른 업종 기준이에요. ${basics.fallbackNote} 매장명, 대표 상품, 지역을 사용해 필드를 채워요.`
-          : '기본은 은빛캘리 샘플이에요. 다른 업종은 내 매장 정보가 비어 있으면 우리 매장/대표 서비스/우리 동네로 안전하게 채워요.';
+      if (status) status.textContent = mode === 'generic'
+        ? `내 매장 기준입니다. ${getGenericScenarioBasics().fallbackNote}`
+        : '은빛캘리 예시입니다. 기간과 혜택은 실제 조건에 맞게 수정해 주세요.';
+      if (previousMode !== mode) {
+        for (const name of ['topic', 'period', 'benefit', 'contact', 'naver-type']) {
+          const field = document.getElementById('studio-' + name);
+          const oldMode = studioInputs[previousMode];
+          oldMode[name] = field.value;
+          field.value = studioInputs[mode][name] || (name === 'naver-type' ? 'auto' : '');
+        }
+        updateStudioAutoType();
       }
     }
+
+    const studioInputs = { generic: {}, eunbit: {} };
 
     function getGenericScenarioBasics() {
       const clean = (value) => String(value || '').trim();
@@ -2601,8 +2697,6 @@
       saveState();
       document.querySelectorAll('.studio-moods button').forEach(btn => btn.classList.remove('active'));
       if (el) el.classList.add('active');
-      const toneSelect = document.getElementById('ai-kit-tone');
-      if (toneSelect) toneSelect.value = mood;
       updateStudioMoodHint(mood);
     }
 
@@ -2611,23 +2705,16 @@
       document.querySelectorAll('.studio-moods button').forEach(btn => {
         btn.classList.toggle('active', btn.dataset.mood === mood);
       });
-      const toneSelect = document.getElementById('ai-kit-tone');
-      if (toneSelect) toneSelect.value = mood;
       updateStudioMoodHint(mood);
     }
 
     async function generateStudioKit() {
-      const input = document.getElementById('studio-topic');
-      const topic = input?.value.trim() || '';
-      if (!topic) { toast('오늘 홍보할 내용을 먼저 적어주세요'); return; }
-      const details = getStudioDetails();
-      const kitTopic = document.getElementById('ai-kit-topic');
-      const kitTone = document.getElementById('ai-kit-tone');
-      if (kitTopic) kitTopic.value = topic;
-      if (kitTone) kitTone.value = state.studioMood || state.settings.brandTone || '따뜻한';
-      syncNaverDetailInputs(details);
-      await aiGenerateMarketingKit();
-      document.getElementById('ai-kit-result')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const topic = document.getElementById('studio-topic')?.value.trim();
+      if (!topic) return toast('오늘 홍보할 내용을 먼저 적어주세요');
+      const sample = getStudioScenarioMode() === 'eunbit';
+      const tone = state.studioMood || '따뜻한';
+      const generated = await aiGenerateMarketingKit({ topic, tone, details: getStudioDetails(), sample });
+      if (generated) document.getElementById('ai-kit-result')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
 
     function getStudioDetails() {
@@ -2641,69 +2728,45 @@
       };
     }
 
-    function syncNaverDetailInputs(details) {
-      const period = document.getElementById('ai-naver-period');
-      const benefit = document.getElementById('ai-naver-benefit');
-      const contact = document.getElementById('ai-naver-contact');
-      const tone = document.getElementById('ai-naver-tone');
-      const type = document.getElementById('ai-naver-type');
-      if (period && details.period) period.value = details.period;
-      if (benefit && details.benefit) benefit.value = details.benefit;
-      if (contact && details.contact) contact.value = details.contact;
-      if (type && details.preferredNaverType) type.value = details.preferredNaverType;
-      if (tone) tone.value = state.studioMood || '';
-    }
-
-    async function aiGenerateMarketingKit() {
-      const topic = document.getElementById('ai-kit-topic').value.trim();
-      const tone = document.getElementById('ai-kit-tone').value;
-      const details = getMarketingKitDetails();
-      if (!topic) { toast('✏️ 키트로 만들 소식을 입력해주세요'); return; }
-      if (!tryUseFreeQuota('aiGenerations')) return;
-      setAIBtnLoading('ai-kit-btn', true, '⚡ 키트 만들기');
+    async function aiGenerateMarketingKit({ topic, tone, details, sample }) {
+      if (!beginAI('kit')) return false;
+      const { storeName, category, region, mainOffer, targetCustomer, brandTone, description } =
+        sample ? EUNBIT_SAMPLE : state.settings;
+      const context = {
+        topic, kitId: Array.from(crypto.getRandomValues(new Uint8Array(8)), n => n.toString(16).padStart(2, '0')).join(''),
+        source: sample && getDirectPilotScenario() ? 'pilot' : 'internal',
+        generation: 'example',
+      };
+      setAIBtnLoading('studio-generate-btn', true, '딸깍 키트 생성');
       try {
         const res = await fetch('/api/marketing-kit', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            topic,
-            tone,
-            storeName: state.settings.storeName,
-            category: state.settings.category || state.category,
-            region: state.settings.region,
-            mainOffer: state.settings.mainOffer,
-            targetCustomer: state.settings.targetCustomer,
-            brandTone: state.settings.brandTone,
-            description: state.settings.description,
-            details,
-          })
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ topic, tone, storeName, category, region, mainOffer, targetCustomer, brandTone, description, details }),
+          signal: AbortSignal.timeout(45000),
         });
         if (!res.ok) throw new Error('API 오류');
-        const data = await res.json();
-        aiMarketingKit = normalizeMarketingKit(data.kit, topic);
-        toast('✅ 마케팅 키트 생성 완료!');
+        const { kit } = await res.json();
+        if (!kit?.instagram?.caption?.trim() || !kit.naver?.body?.trim()
+            || !kit.coupon?.body?.trim() || !kit.reviewReply?.trim()) throw new Error('Incomplete kit');
+        aiMarketingKit = normalizeMarketingKit(kit, topic, storeName);
+        context.generation = 'ai';
       } catch {
-        aiMarketingKit = buildFallbackMarketingKit(topic, details);
-        toast('✅ 마케팅 키트 생성 완료! (오프라인 모드)');
+        aiMarketingKit = buildFallbackMarketingKit(topic, details, storeName);
       } finally {
-        document.getElementById('ai-kit-text').innerHTML = renderMarketingKit(aiMarketingKit);
-        document.getElementById('ai-kit-result').classList.add('show');
-        setAIBtnLoading('ai-kit-btn', false, '⚡ 키트 만들기');
+        finishAI('kit', context.generation === 'ai');
+        setAIBtnLoading('studio-generate-btn', false, '딸깍 키트 생성');
       }
+      kitContext = context;
+      pendingKitRating = null;
+      document.getElementById('ai-kit-text').innerHTML = renderMarketingKit(aiMarketingKit);
+      document.getElementById('ai-kit-result').classList.add('show');
+      renderPilotReturn();
+      toast(context.generation === 'ai' ? '마케팅 키트를 만들었어요.' : 'AI 응답을 받지 못해 예시를 표시합니다. 횟수는 차감되지 않았어요.');
+      return true;
     }
 
-    function getMarketingKitDetails() {
-      const studio = getStudioDetails();
-      return {
-        period: studio.period || document.getElementById('ai-naver-period')?.value.trim() || '',
-        benefit: studio.benefit || document.getElementById('ai-naver-benefit')?.value.trim() || '',
-        contact: studio.contact || document.getElementById('ai-naver-contact')?.value.trim() || '',
-        preferredNaverType: studio.preferredNaverType || document.getElementById('ai-naver-type')?.value || '소식',
-      };
-    }
-
-    function normalizeMarketingKit(kit, topic) {
-      const store = state.settings.storeName || '우리 매장';
+    function normalizeMarketingKit(kit, topic, storeName) {
+      const store = storeName || '우리 매장';
       const instagram = kit?.instagram || {};
       const naver = kit?.naver || {};
       const hashtags = Array.isArray(instagram.hashtags)
@@ -2733,12 +2796,11 @@
       };
       normalized.bannerTemplates = Array.isArray(kit?.bannerTemplates) && kit.bannerTemplates.length
         ? kit.bannerTemplates.slice(0, 3)
-        : buildBannerTemplates(normalized, topic);
+        : buildBannerTemplates(normalized, topic, store);
       return normalized;
     }
 
-    function buildBannerTemplates(kit, topic = '') {
-      const store = state.settings.storeName || '우리 매장';
+    function buildBannerTemplates(kit, topic = '', store = '우리 매장') {
       const offer = topic || state.settings.mainOffer || kit.title || '오늘의 소식';
       const naverCta = kit.naver?.cta || '예약과 문의는 네이버 플레이스에서';
       return [
@@ -2752,7 +2814,7 @@
         {
           name: '혜택 강조형',
           style: 'bold',
-          headline: '오늘만 놓치지 마세요',
+          headline: '방문 전 확인해 주세요',
           subline: offer,
           cta: '방문 전 문의하면 더 편하게 안내드려요',
         },
@@ -2793,8 +2855,8 @@
       navigator.clipboard.writeText(value).then(() => toast(`🖼️ 배너 ${partLabels[part] || '문구'}를 복사했어요`));
     }
 
-    function buildFallbackMarketingKit(topic, details = {}) {
-      const store = state.settings.storeName || '우리 매장';
+    function buildFallbackMarketingKit(topic, details = {}, storeName) {
+      const store = storeName || '우리 매장';
       const period = details.period ? `\n기간: ${details.period}` : '';
       const benefit = details.benefit ? `\n혜택: ${details.benefit}` : '';
       const contact = details.contact || '네이버 플레이스에서 편하게 문의해주세요';
@@ -2808,26 +2870,35 @@
         naver: {
           title: `${store} 소식`,
           body: `${topic}${detailBlock ? `\n\n${detailBlock}` : ''}\n\n처음 방문하시는 분도 쉽게 이해하실 수 있도록 준비했습니다.`,
-          cta: `예약과 문의는 ${contact}.`,
+          cta: `문의: ${contact}`,
         },
         coupon: {
-          title: details.benefit || '첫 방문 혜택 안내',
-          body: `${details.period ? `${details.period}까지 ` : ''}방문 전 ${contact} 혜택 조건을 확인해 주세요.`,
+          title: details.benefit || '혜택 문의 안내',
+          body: `${details.period ? `기간: ${details.period}\n` : ''}혜택 여부와 이용 조건을 방문 전에 확인해 주세요.\n문의: ${contact}`,
         },
         reviewReply: '소중한 리뷰 정말 감사합니다. 남겨주신 말씀 덕분에 더 정성껏 준비할 힘을 얻었습니다.',
         visualDirection: '대표 상품이나 매장 입구가 선명하게 보이는 밝은 사진을 사용하세요.',
         bgmSuggestion: '따뜻한 브이로그 무드나 차분한 어쿠스틱 배경음이 잘 어울립니다.',
         bestTime: '평일 점심 전후 또는 저녁 7~9시에 먼저 올려보세요.',
-      }, topic);
+      }, topic, store);
     }
 
-    function renderMarketingKit(kit) {
-      const data = normalizeMarketingKit(kit, document.getElementById('ai-kit-topic')?.value || '');
+    function kitCopies(kit) {
+      return {
+        '인스타그램': `${kit.instagram.caption}\n\n${kit.instagram.hashtags.join(' ')}`,
+        '네이버 플레이스': kit.naver.copyText,
+        '쿠폰 문안': `${kit.coupon.title}\n${kit.coupon.body}`,
+        '리뷰 답글': kit.reviewReply,
+      };
+    }
+
+    function renderMarketingKit(data) {
       return `
         <div class="marketing-kit">
           <div class="marketing-kit-head">
-            <div class="marketing-kit-kicker">인스타 + 네이버 동시 생성</div>
+            <div class="marketing-kit-kicker">${kitContext.generation === 'ai' ? 'AI 문안' : '예시 문안 · AI 응답 없음 · 횟수 차감 없음'}</div>
             <div class="marketing-kit-title">${escapeHtml(data.title)}</div>
+            ${kitContext.source === 'pilot' ? '<p>각 문안을 평가한 뒤 아래에서 요약을 복사해 보내주세요. 자동 전송되지 않습니다.</p>' : ''}
           </div>
           <div class="marketing-kit-card">
             <strong>인스타그램 캡션</strong>
@@ -2852,6 +2923,7 @@
             <div class="marketing-kit-copy">${escapeHtml(data.reviewReply)}</div>
             ${renderKitRatingControls('리뷰 답글')}
           </div>
+          ${kitContext.source === 'pilot' ? '<div id="pilot-return" class="pilot-return" aria-live="polite"></div>' : ''}
           <div class="marketing-kit-footer">
             <div class="marketing-kit-visual"><strong>사진/배너 방향</strong><br>${escapeHtml(data.visualDirection)}</div>
             <div class="marketing-kit-visual"><strong>BGM/무드</strong><br>${escapeHtml(data.bgmSuggestion)}<br><br><strong>추천 게시 시간</strong><br>${escapeHtml(data.bestTime)}</div>
@@ -2882,6 +2954,7 @@
     function renderKitRatingControls(channel) {
       const safeChannel = escapeHtml(channel);
       return `
+        <button class="ai-result-btn kit-channel-copy" onclick="copyKitChannel('${safeChannel}')">${safeChannel} 복사</button>
         <div class="kit-rating" data-kit-rating-channel="${safeChannel}">
           <span>이 결과, 실제로 쓸 수 있나요?</span>
           <div class="kit-rating-actions">
@@ -2923,32 +2996,110 @@
     }
 
     function saveKitRating(channel, rating, button, reason = '') {
-      if (!Array.isArray(state.kitRatings)) state.kitRatings = [];
-      const topic = document.getElementById('ai-kit-topic')?.value.trim() || aiMarketingKit.title || '';
-      const source = isDirectPilotDemo ? 'pilot' : 'internal';
-      state.kitRatings = state.kitRatings.filter(item => (
-        item.channel !== channel
-        || item.topic !== topic
-        || (item.source === 'pilot' ? 'pilot' : 'internal') !== source
-      ));
-      state.kitRatings.unshift({
-        id: Date.now(),
-        channel,
-        rating,
-        reason,
-        topic,
-        source,
-        createdAt: new Date().toISOString(),
-      });
-      state.kitRatings = state.kitRatings.slice(0, 100);
-      saveState();
+      const row = { ...kitContext, id: Date.now(), channel, rating, reason, createdAt: new Date().toISOString() };
+      if (!kitContext || !PilotRatings.valid(row)) return;
+      const previous = Array.isArray(state.kitRatings) ? state.kitRatings : [];
+      const other = previous.filter(item => item?.kitId !== row.kitId || item.channel !== channel);
+      if (!commitChanges({ kitRatings: [row, ...other].slice(0, 100) })) return;
       renderPilotFeedbackPanel();
       renderPilotActionChecklist();
       renderPilotEvidenceDashboard();
+      renderPilotReturn();
       const group = button?.closest('.kit-rating-actions');
-      group?.querySelectorAll('button').forEach(item => item.classList.toggle('active', item === button));
-      const labels = { ready: '바로 사용', edit: '조금 수정', retry: '다시 생성' };
-      toast(`💬 ${channel} 결과를 '${labels[rating]}'으로 기록했어요`);
+      group?.querySelectorAll('button').forEach(item => {
+        item.classList.toggle('active', item === button);
+        item.setAttribute('aria-pressed', String(item === button));
+      });
+      toast(`${channel} · ${PilotRatings.labels[rating]} · 이 기기에 저장했어요`);
+    }
+
+    async function copyOrSelect(text, message) {
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+        toast(message);
+      } catch {
+        openModal('직접 복사해 주세요', '<textarea readonly class="feedback-input" aria-label="복사할 내용" rows="8" id="manual-copy"></textarea>');
+        const field = document.getElementById('manual-copy');
+        field.value = text;
+        field.select();
+      }
+    }
+
+    function copyKitChannel(channel) {
+      if (aiMarketingKit) copyOrSelect(kitCopies(aiMarketingKit)[channel], `${channel} 문안을 복사했어요`);
+    }
+
+    function returnRatings() {
+      const local = getPilotRatingSummary().linkRatings;
+      const id = kitContext ? kitContext.kitId : local.find(row => row.kitId)?.kitId;
+      return id ? local.filter(row => row.kitId === id) : [];
+    }
+
+    function renderPilotReturn() {
+      const rows = returnRatings();
+      const current = document.getElementById('pilot-return');
+      const previous = document.getElementById('pilot-last-return');
+      if (previous) previous.hidden = !!kitContext || !getDirectPilotScenario() || !rows.length;
+      const panel = current || previous;
+      if (!panel || panel.hidden) return;
+      panel.innerHTML = rows.length ? `
+        <div><strong>${current ? '이번' : '최근'} 키트 · ${rows.length}/4개 평가</strong>
+        <p>문안과 매장 정보는 빠져요. 복사 후 초대받은 대화에 붙여넣어 보내주세요.</p></div>
+        <button class="btn btn-primary" onclick="copyPilotReturn()">평가 요약 복사</button>` : '';
+    }
+
+    function copyPilotReturn() {
+      copyOrSelect(PilotRatings.format(returnRatings()), '평가 요약을 복사했어요. 초대받은 대화에 붙여넣어 주세요.');
+    }
+
+    function showRatingImport() {
+      openModal('받은 평가 등록', `
+        <div class="feedback-form">
+          <label class="feedback-field">
+            <span class="feedback-label">은빛캘리 사장님이 보낸 요약만 붙여넣어 주세요.</span>
+            <textarea id="rating-input" class="feedback-input" rows="6" oninput="previewRatingImport()" placeholder="Bloom 은빛 평가 v1 | …"></textarea>
+          </label>
+          <p id="rating-preview" class="pilot-evidence-empty" role="status"></p>
+          <label><input type="checkbox" id="rating-confirm" onchange="previewRatingImport(true)"> 사장님께 직접 받은 평가임을 확인했어요.</label>
+          <button class="btn btn-primary" id="rating-submit" disabled onclick="importRatings()">이 기기에 반영</button>
+        </div>`);
+      document.getElementById('rating-input').focus();
+    }
+
+    function previewRatingImport(keepCheck = false) {
+      const rows = PilotRatings.parse(document.getElementById('rating-input').value);
+      const check = document.getElementById('rating-confirm');
+      if (!keepCheck) check.checked = false;
+      const preview = document.getElementById('rating-preview');
+      const submit = document.getElementById('rating-submit');
+      submit.disabled = true;
+      if (!rows) {
+        preview.textContent = '첫 줄부터 마지막 평가까지 요약만 다시 붙여넣어 주세요.';
+        return null;
+      }
+      const received = getPilotRatingSummary().received;
+      if (received.some(row => row.kitId === rows[0].kitId && row.generation !== rows[0].generation)) {
+        preview.textContent = '기존 기록과 문안 유형이 달라요. 원본 요약을 확인해 주세요.';
+        return null;
+      }
+      const next = PilotRatings.merge(received, rows);
+      const added = next.length - received.length;
+      const changed = next.filter(row => !received.includes(row)).length - added;
+      const type = rows[0].generation === 'ai' ? 'AI 문안' : '예시 문안 · 추천 제외';
+      preview.textContent = `${type} · 신규 ${added}건 · 수정 ${changed}건 · 동일 ${rows.length - added - changed}건`;
+      submit.disabled = !check.checked || added + changed === 0;
+      return submit.disabled ? null : next;
+    }
+
+    function importRatings() {
+      const receivedRatings = previewRatingImport(true);
+      if (!receivedRatings || !commitChanges({ receivedRatings })) return;
+      closeModal();
+      renderPilotEvidenceDashboard();
+      renderPilotActionChecklist();
+      renderPilotFeedbackPanel();
+      toast('받은 평가를 이 브라우저에 반영했어요.');
     }
 
     window.rateCurrentMarketingKit = rateCurrentMarketingKit;
@@ -2962,7 +3113,7 @@
     function aiCopyMarketingKit() {
       const text = getMarketingKitCopyText();
       if (!text) return;
-      navigator.clipboard.writeText(text).then(() => toast('📋 마케팅 키트 전체 복사 완료!'));
+      copyOrSelect(text, '마케팅 키트 전체를 복사했어요.');
     }
 
     function copyCurrentMarketingKitBanner(index) {
@@ -2980,14 +3131,10 @@
 
     function aiSaveMarketingKitDrafts() {
       if (!aiMarketingKit) return;
-      const instagramText = `${aiMarketingKit.instagram.caption}\n\n${aiMarketingKit.instagram.hashtags.join(' ')}`;
-      const savedInstagram = saveMarketingDraft({ channel: '인스타그램', text: instagramText, source: '딸깍 마케팅 키트', silent: true });
-      const savedNaver = saveMarketingDraft({ channel: '네이버 플레이스', text: aiMarketingKit.naver.copyText, source: '딸깍 마케팅 키트', silent: true });
-      const savedCoupon = saveMarketingDraft({ channel: '쿠폰 문안', text: `${aiMarketingKit.coupon.title}\n${aiMarketingKit.coupon.body}`, source: '딸깍 마케팅 키트', silent: true });
-      const savedReview = saveMarketingDraft({ channel: '리뷰 답글', text: aiMarketingKit.reviewReply, source: '딸깍 마케팅 키트', silent: true });
-      const draftIds = [savedInstagram?.id, savedNaver?.id, savedCoupon?.id, savedReview?.id].filter(Boolean);
-      const bundle = saveMarketingKitBundle(aiMarketingKit, draftIds);
-      if (savedInstagram || savedNaver || bundle) toast('🗂️ 딸깍 키트를 저장함에 묶어서 넣었어요');
+      const items = Object.entries(kitCopies(aiMarketingKit)).map(([channel, text]) => ({
+        channel, text, source: kitContext.generation === 'ai' ? '딸깍 마케팅 키트' : '딸깍 예시 문안',
+      }));
+      if (saveDraftBatch(items, { ...aiMarketingKit, generation: kitContext.generation })) toast('문안 4개와 키트를 저장했어요');
     }
 
     function aiUseKitInstagram() {
@@ -3005,10 +3152,11 @@
       const keyword = document.getElementById('ai-caption-keyword').value.trim();
       const tone = document.getElementById('ai-caption-tone').value;
       if (!keyword) { toast('✏️ 키워드를 입력해주세요'); return; }
-      if (!tryUseFreeQuota('aiGenerations')) return;
+      if (!beginAI('caption')) return;
       setAIBtnLoading('ai-caption-btn', true, '✨ 캡션 생성하기');
       try {
         const res = await fetch('/api/caption', {
+          signal: AbortSignal.timeout(45000),
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             tone,
@@ -3024,23 +3172,20 @@
         });
         if (!res.ok) throw new Error('API 오류');
         const data = await res.json();
-        aiCaptionResult = data.caption || '';
+        if (!data.caption?.trim()) throw new Error('Empty caption');
+        aiCaptionResult = data.caption;
+        document.getElementById('ai-caption-result').removeAttribute('data-example');
         document.getElementById('ai-caption-text').textContent = aiCaptionResult;
         document.getElementById('ai-caption-result').classList.add('show');
         toast('✅ 캡션 생성 완료!');
+        finishAI('caption', true);
       } catch {
-        // fallback
-        const fallbacks = {
-          '감성적': `봄날의 따스함을 담은 우리 매장의 이야기 🌸\n한 문장 한 문장에 진심을 담아요.\n\n#우리매장 #소상공인 #감성마케팅 #동네가게`,
-          '정보형': `✨ ${keyword}\n처음 방문하시는 분도 쉽게 이해할 수 있도록 준비했어요 📝\n\n문의는 프로필 링크 또는 네이버 플레이스에서 확인해주세요.\n#소상공인 #네이버플레이스 #인스타마케팅`,
-          '유머러스': `글씨 못 써도 괜찮아요 😅\n저도 처음엔 그랬거든요 ㅋㅋ\n지금은 이렇게 예쁜 거 씁니다 🤭\n\n#캘리그래피 #다같이어색 #그래도예쁨`,
-          '따뜻한': `오늘도 한 분 한 분\n정성을 담아 맞이하고 있어요 💕\n\n함께해줘서 감사해요 🌷\n#우리매장 #감사 #동네가게`,
-          '트렌디한': `이게 요즘 감성 ✨\n${keyword}로 채운 오늘 🌿\n\n#aesthetic #캘리그래피 #감성사진 #일상`,
-        };
-        aiCaptionResult = fallbacks[tone] || fallbacks['감성적'];
+        finishAI('caption', false);
+        aiCaptionResult = `${keyword}\n\n${state.settings.storeName || '우리 매장'}의 소식을 전해요. 궁금한 점은 댓글이나 메시지로 남겨주세요.`;
+        document.getElementById('ai-caption-result').dataset.example = 'true';
         document.getElementById('ai-caption-text').textContent = aiCaptionResult;
         document.getElementById('ai-caption-result').classList.add('show');
-        toast('✅ 캡션 생성 완료! (오프라인 모드)');
+        toast('AI 응답 없음 · 예시 문안입니다');
       } finally {
         setAIBtnLoading('ai-caption-btn', false, '✨ 캡션 생성하기');
       }
@@ -3068,27 +3213,31 @@
       const keyword = document.getElementById('ai-hashtag-keyword').value.trim();
       const category = document.getElementById('ai-hashtag-category').value;
       if (!keyword) { toast('✏️ 키워드를 입력해주세요'); return; }
-      if (!tryUseFreeQuota('aiGenerations')) return;
+      if (!beginAI('tags')) return;
       setAIBtnLoading('ai-hashtag-btn', true, '🔖 해시태그 추천받기');
       try {
         const res = await fetch('/api/hashtag', {
+          signal: AbortSignal.timeout(45000),
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ caption: keyword, category })
         });
         if (!res.ok) throw new Error('API 오류');
         const data = await res.json();
-        aiHashtagResult = data.hashtags || [];
+        aiHashtagResult = readHashtags(data);
+        document.getElementById('ai-hashtag-result').removeAttribute('data-example');
+        finishAI('tags', true);
       } catch {
+        finishAI('tags', false);
+        document.getElementById('ai-hashtag-result').dataset.example = 'true';
         aiHashtagResult = getHashtagFallback(category, 10);
       } finally {
         setAIBtnLoading('ai-hashtag-btn', false, '🔖 해시태그 추천받기');
       }
       const chips = document.getElementById('ai-hashtag-chips');
       chips.innerHTML = aiHashtagResult.map(h =>
-        `<span class="hashtag-chip" onclick="this.classList.toggle('added')">${h}</span>`
+        `<span class="hashtag-chip" onclick="this.classList.toggle('added')">${escapeHtml(h)}</span>`
       ).join('');
       document.getElementById('ai-hashtag-result').classList.add('show');
-      toast(`✅ 해시태그 ${aiHashtagResult.length}개 추천 완료!`);
     }
 
     function aiCopyHashtags() {
@@ -3096,36 +3245,22 @@
       navigator.clipboard.writeText(aiHashtagResult.join(' ')).then(() => toast('📋 해시태그 복사 완료!'));
     }
 
-    async function aiGenerateIdeas() {
+    function aiGenerateIdeas() {
       const category = document.getElementById('ai-idea-category').value;
       const period = document.getElementById('ai-idea-period').value;
-      if (!tryUseFreeQuota('aiGenerations')) return;
-      setAIBtnLoading('ai-idea-btn', true, '💡 아이디어 받기');
-      try {
-        const res = await fetch('/api/analysis', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ type: 'recommendations', data: { category, period } })
-        });
-        if (!res.ok) throw new Error('API 오류');
-        const data = await res.json();
-        aiIdeasResult = data.recommendations || data.result || '';
-      } catch {
-        const ideas = {
-          '공예': ['🌸 봄맞이 캘리 원데이 클래스 모집 안내', '✍️ 손편지 쓰는 방법 튜토리얼', '🎁 맞춤 캘리 굿즈 소개', '📸 작업실 일상 behind the scene', '💌 수강생 후기 스토리텔링'],
-          '음식점': ['🍱 오늘의 메뉴 소개', '👨‍🍳 요리 과정 Reel 영상', '⭐ 단골 손님 인터뷰', '🎉 기간 한정 메뉴 출시', '🌿 식재료 신선도 어필'],
-          '카페': ['☕ 시그니처 메뉴 스토리', '🏠 카페 인테리어 투어', '📖 카페에서 책 읽기 감성', '🎵 오늘의 플레이리스트', '🧁 신메뉴 티저'],
-          '학원': ['📚 이번 주 수업 포인트 안내', '📝 공부 습관 체크리스트', '👩‍🏫 선생님 소개 콘텐츠', '⭐ 학부모 후기 소개', '🎯 시험 대비 일정 공지'],
-          '운동/건강': ['🏃 이번 주 운동 루틴 제안', '💪 초보자 자세 팁', '🥗 건강 습관 체크리스트', '📸 회원 변화 스토리', '🗓️ 체험 수업 안내'],
-          '기타': ['📢 이번 주 대표 소식', '📸 매장 일상 공유', '⭐ 고객 후기 소개', '🎟️ 첫 방문 혜택 안내', '💬 자주 묻는 질문 답변'],
-        };
-        const list = ideas[category] || ['💡 이번 주 콘텐츠 아이디어', '📸 일상 공유', '✨ 신제품 소개', '🎯 이벤트 진행', '💬 팔로워 소통'];
-        aiIdeasResult = `📌 ${period} ${category} 콘텐츠 아이디어\n\n` + list.map((idea, i) => `${i+1}. ${idea}`).join('\n');
-      } finally {
-        setAIBtnLoading('ai-idea-btn', false, '💡 아이디어 받기');
-      }
+      const ideas = {
+        '공예': ['🌸 봄맞이 캘리 원데이 클래스 모집 안내', '✍️ 손편지 쓰는 방법 튜토리얼', '🎁 맞춤 캘리 굿즈 소개', '📸 작업실 일상 behind the scene', '💌 수강생 후기 스토리텔링'],
+        '음식점': ['🍱 오늘의 메뉴 소개', '👨‍🍳 요리 과정 Reel 영상', '⭐ 단골 손님 인터뷰', '🎉 기간 한정 메뉴 출시', '🌿 식재료 신선도 어필'],
+        '카페': ['☕ 시그니처 메뉴 스토리', '🏠 카페 인테리어 투어', '📖 카페에서 책 읽기 감성', '🎵 오늘의 플레이리스트', '🧁 신메뉴 티저'],
+        '학원': ['📚 이번 주 수업 포인트 안내', '📝 공부 습관 체크리스트', '👩‍🏫 선생님 소개 콘텐츠', '⭐ 학부모 후기 소개', '🎯 시험 대비 일정 공지'],
+        '운동/건강': ['🏃 이번 주 운동 루틴 제안', '💪 초보자 자세 팁', '🥗 건강 습관 체크리스트', '📸 회원 변화 스토리', '🗓️ 체험 수업 안내'],
+        '기타': ['📢 이번 주 대표 소식', '📸 매장 일상 공유', '⭐ 고객 후기 소개', '🎟️ 첫 방문 혜택 안내', '💬 자주 묻는 질문 답변'],
+      };
+      const list = ideas[category] || ['💡 이번 주 콘텐츠 아이디어', '📸 일상 공유', '✨ 신제품 소개', '🎯 이벤트 진행', '💬 팔로워 소통'];
+      aiIdeasResult = `참고 예시 · ${period} ${category} 콘텐츠 아이디어\n\n` + list.map((idea, i) => `${i+1}. ${idea}`).join('\n');
       document.getElementById('ai-idea-text').textContent = aiIdeasResult;
       document.getElementById('ai-idea-result').classList.add('show');
-      toast('✅ 아이디어 생성 완료!');
+      toast('업종별 예시를 준비했어요.');
     }
 
     function aiCopyIdeas() {
@@ -3142,11 +3277,12 @@
       const type = document.getElementById('ai-naver-type').value;
       const details = getNaverPlaceDetails();
       if (!topic) { toast('✏️ 네이버 플레이스에 올릴 내용을 입력해주세요'); return; }
-      if (!tryUseFreeQuota('aiGenerations')) return;
+      if (!beginAI('naver')) return;
       setAIBtnLoading('ai-naver-btn', true, 'N 문안 만들기');
       const store = state.settings.storeName || '우리 매장';
       try {
         const res = await fetch('/api/naver-place', {
+          signal: AbortSignal.timeout(45000),
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -3164,13 +3300,18 @@
         });
         if (!res.ok) throw new Error('API 오류');
         const data = await res.json();
+        if (!data.text?.trim()) throw new Error('Empty Place message');
+        document.getElementById('ai-naver-result').removeAttribute('data-example');
         aiNaverPackage = normalizeNaverPackage(data.package, data.text, type, topic);
         aiNaverResult = aiNaverPackage.copyText;
         toast('✅ 네이버 플레이스 AI 문안 생성 완료!');
+        finishAI('naver', true);
       } catch {
+        finishAI('naver', false);
+        document.getElementById('ai-naver-result').dataset.example = 'true';
         aiNaverResult = buildFallbackNaverText({ store, topic, type, details });
         aiNaverPackage = normalizeNaverPackage(null, aiNaverResult, type, topic);
-        toast('✅ 네이버 플레이스 문안 생성 완료! (오프라인 모드)');
+        toast('AI 응답 없음 · 예시 문안입니다');
       } finally {
         document.getElementById('ai-naver-text').innerHTML = renderNaverPackage(aiNaverPackage, type);
         document.getElementById('ai-naver-result').classList.add('show');
@@ -3266,34 +3407,14 @@
       toast('💡 콘텐츠 아이디어에 저장했어요');
     }
 
-    async function aiOptimalTime() {
+    function aiOptimalTime() {
       const category = document.getElementById('ai-time-category').value;
       const day = document.getElementById('ai-time-day').value;
-      if (!tryUseFreeQuota('aiGenerations')) return;
-      setAIBtnLoading('ai-time-btn', true, '📊 최적 시간 분석');
-      try {
-        const res = await fetch('/api/analysis', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ type: 'optimal-time', data: { category, day } })
-        });
-        if (!res.ok) throw new Error('API 오류');
-        const data = await res.json();
-        aiTimeResult = data.optimalTime || data.result || '';
-      } catch {
-        const times = {
-          '공예_전체': '🕐 오전 10:00 — 오후 12:00 사이가 가장 반응이 좋아요\n🕕 저녁 7:00 — 9:00도 높은 참여율!\n\n💡 공예 팬들은 주로 점심시간과 저녁 여가 시간에 활동해요.',
-          '공예_평일': '🕙 오전 10:30 — 이른 오전 출근 전 브라우징 시간대\n🕕 오후 12:00 — 점심 시간 피크\n🕗 오후 7:30 — 퇴근 후 여가 시간',
-          '공예_주말': '🕙 오전 10:00 — 주말 여유 브런치 타임\n🕒 오후 3:00 — 오후 나들이 후 확인\n🌙 오후 9:00 — 주말 저녁 릴랙스 타임',
-          '학원_전체': '🕗 오전 8:00 — 등교 전 학부모 확인 시간\n🕕 오후 6:00 — 하교 후 상담 문의가 늘어나는 시간\n\n💡 학원 콘텐츠는 평일 저녁 공지와 주말 상담 안내가 잘 맞아요.',
-          '운동/건강_전체': '🕖 오전 7:00 — 운동 의지가 높은 출근 전 시간\n🕘 오후 9:00 — 하루 마무리 운동 계획 시간\n\n💡 운동/건강 콘텐츠는 루틴, 전후 변화, 체험권 안내가 반응을 만들기 좋아요.',
-        };
-        aiTimeResult = times[`${category}_${day}`] || times['공예_전체'] || '오전 10:00 ~ 12:00, 오후 7:00 ~ 9:00 사이가 최적 시간이에요!';
-      } finally {
-        setAIBtnLoading('ai-time-btn', false, '📊 최적 시간 분석');
-      }
+      const examples = { '평일': '10:00, 15:00', '주말': '09:00, 20:00' };
+      const slots = Object.entries(examples).filter(([key]) => day === '전체' || key === day);
+      aiTimeResult = `${category} 게시 실험 예시\n${slots.map(([key, times]) => key + ' ' + times).join('\n')}\n서로 다른 시간에 올린 뒤 문의 수를 비교해 보세요.`;
       document.getElementById('ai-time-text').textContent = aiTimeResult;
       document.getElementById('ai-time-result').classList.add('show');
-      toast('✅ 최적 시간 분석 완료!');
     }
 
     function aiApplyTime() {
@@ -3308,13 +3429,14 @@
       const input = document.getElementById('ai-chat-input');
       const msg = input.value.trim();
       if (!msg) return;
-      if (!tryUseFreeQuota('aiGenerations')) return;
+      if (!beginAI('chat')) return;
       input.value = '';
       addChatMsg('user', msg);
       chatHistory.push({ role: 'user', content: msg });
       addChatMsg('assistant', '...', 'typing');
       try {
         const res = await fetch('/api/chat', {
+          signal: AbortSignal.timeout(45000),
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -3326,21 +3448,18 @@
         });
         if (!res.ok) throw new Error('Chat API error');
         const data = await res.json();
-        const text = data.message || '죄송해요, 다시 시도해주세요 😅';
+        const text = data.message?.trim();
+        if (!text) throw new Error('Empty reply');
         removeTyping();
         addChatMsg('assistant', text);
         chatHistory.push({ role: 'assistant', content: text });
+        finishAI('chat', true);
       } catch {
+        finishAI('chat', false);
         removeTyping();
-        const quickAnswers = {
-          '캡션': '오늘 우리 매장의 따뜻한 순간 ✍️\n작은 정성이 좋은 기억으로 남길 바라요 💌\n#우리매장 #소상공인 #동네가게 #감성마케팅',
-          '해시태그': '#캘리그래피 #손글씨 #감성캘리 #원데이클래스 #의정부공방 #캘리스타그램 #수공예 #손편지',
-          '네이버': '📢 네이버 플레이스 소식\n이번 주 원데이 클래스 예약을 받고 있어요. 처음 오셔도 편하게 배울 수 있도록 준비해둘게요.',
-          '아이디어': '💡 이번 주 추천 콘텐츠:\n1. 작업 과정 Reel\n2. 수강생 후기\n3. 신상 굿즈 소개',
-          '팁': '⏰ 최적 게시 시간: 오전 10시, 오후 7시\n💬 질문형 캡션이 댓글을 2배 늘려줘요!\n🏷️ 해시태그 15~20개가 가장 효과적이에요',
-        };
-        const key = Object.keys(quickAnswers).find(k => msg.includes(k));
-        addChatMsg('assistant', key ? quickAnswers[key] : '네트워크 오류가 발생했어요. 잠시 후 다시 시도해주세요 🙏');
+        chatHistory.pop();
+        if (!input.value) input.value = msg;
+        addChatMsg('assistant', '답변을 받지 못했어요. 횟수는 차감되지 않았습니다. 잠시 후 다시 보내주세요.');
       }
     }
 
@@ -3386,19 +3505,24 @@
       const category = document.getElementById('hashtag-category').value;
       const result = document.getElementById('hashtag-result');
       if (!input) { toast('📝 캡션이나 키워드를 입력해주세요'); return; }
-      if (!tryUseFreeQuota('aiGenerations')) return;
+      if (!beginAI('hashtags')) return;
       result.innerHTML = `<div class="ai-analyzing" style="background: var(--bg);"><div class="ai-spinner"></div><span style="font-size: 12px; color: var(--sub); font-weight: 500;">AI가 해시태그를 분석 중이에요...</span></div>`;
       let hashtags;
+      let example = false;
       try {
         const res = await fetch('/api/hashtag', {
+          signal: AbortSignal.timeout(45000),
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ caption: input, category }),
         });
         if (!res.ok) throw new Error('API error');
         const data = await res.json();
-        hashtags = data.hashtags || [];
+        hashtags = readHashtags(data);
+        finishAI('hashtags', true);
       } catch (e) {
+        finishAI('hashtags', false);
+        example = true;
         hashtags = getHashtagFallback(category, 8);
       }
       
@@ -3408,11 +3532,11 @@
       renderMyHashtags();
       
       result.innerHTML = `
-        <div style="margin-bottom: 10px; font-size: 12px; font-weight: 700; color: var(--ter);">${hashtags.length}개 추천 · 클릭해서 복사</div>
+        <div style="margin-bottom: 10px; font-size: 12px; font-weight: 700; color: var(--ter);">${example ? "예시 · AI 차감 없음 · " : ""}${hashtags.length}개 추천 · 클릭해서 복사</div>
         <div class="hashtag-chips">
-          ${hashtags.map(tag => `<button class="hashtag-chip" onclick="copyHashtag('${tag}', this)">${tag}</button>`).join('')}
+          ${hashtags.map(tag => `<button class="hashtag-chip" onclick="copyHashtag(this.textContent, this)">${escapeHtml(tag)}</button>`).join('')}
         </div>
-        <button class="add-all-btn" onclick='copyAllHashtags(${JSON.stringify(hashtags)})'>📋 전체 복사</button>`;
+        <button class="add-all-btn" onclick='copyAllHashtags(${escapeHtml(JSON.stringify(hashtags))})'>📋 전체 복사</button>`;
     }
     
     function copyHashtag(tag, el) {
@@ -3483,7 +3607,7 @@
         <div style="display: flex; flex-direction: column; gap: 8px;">
           ${sorted.map(([tag, count]) => `
             <div style="display: flex; align-items: center; gap: 12px;">
-              <div style="font-size: 13px; font-weight: 600; min-width: 130px; color: var(--ink);">${tag}</div>
+              <div style="font-size: 13px; font-weight: 600; min-width: 130px; color: var(--ink);">${escapeHtml(tag)}</div>
               <div style="flex: 1; background: var(--bg); border-radius: 8px; height: 24px; position: relative; overflow: hidden;">
                 <div style="background: var(--grad-hero); height: 100%; width: ${(count / maxCount) * 100}%; border-radius: 8px; transition: width .4s;"></div>
               </div>

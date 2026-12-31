@@ -60,7 +60,8 @@ export default async (req, res) => {
     }
 
     const text = data.content?.[0]?.text || '';
-    return res.status(200).json({ message: text, model: data.model || model, raw: data });
+    if (!text.trim()) return res.status(502).json({ error: 'Empty chat reply' });
+    return res.status(200).json({ message: text, model: data.model || model });
   } catch (error) {
     console.error('Chat API error:', error);
     return res.status(500).json({

@@ -125,9 +125,8 @@ export default async (req, res) => {
       .filter(line => line.startsWith('#') && line.length > 1)
       .slice(0, 10);
 
-    return res.status(200).json({
-      hashtags: hashtags.length > 0 ? hashtags : ['#추천', '#감성', '#일상', '#공유', '#감사', '#행복', '#함께', '#좋아', '#아름다움', '#특별']
-    });
+    if (!hashtags.length) return res.status(502).json({ error: 'Empty hashtags' });
+    return res.status(200).json({ hashtags });
 
   } catch (error) {
     console.error('Hashtag API error:', error);
