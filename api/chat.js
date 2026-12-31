@@ -1,4 +1,4 @@
-import { callAnthropicMessages } from './_anthropic.js';
+import { callAnthropicMessages, sendAIError } from './_anthropic.js';
 import { DEFAULT_MODEL } from './_prompt-data.js';
 
 export default async (req, res) => {
@@ -22,9 +22,7 @@ export default async (req, res) => {
     }
 
     const apiKey = process.env.ANTHROPIC_API_KEY;
-    if (!apiKey) {
-      return res.status(500).json({ error: 'API key not set' });
-    }
+    if (!apiKey?.trim()) return sendAIError(res, 401);
 
     const safeMessages = messages
       .filter(msg => msg && ['user', 'assistant'].includes(msg.role) && typeof msg.content === 'string')
@@ -53,19 +51,12 @@ export default async (req, res) => {
         messages: safeMessages,
     });
 
-    if (!response.ok) {
-      return res.status(response.status).json({
-        error: data.error?.message || 'AI chat failed',
-      });
-    }
+    if (!response.ok) return sendAIError(res, response.status);
 
     const text = data.content?.[0]?.text || '';
     if (!text.trim()) return res.status(502).json({ error: 'Empty chat reply' });
     return res.status(200).json({ message: text, model: data.model || model });
-  } catch (error) {
-    console.error('Chat API error:', error);
-    return res.status(500).json({
-      error: error.message || 'Internal server error',
-    });
+  } catch {
+    return sendAIError(res, 502);
   }
 };

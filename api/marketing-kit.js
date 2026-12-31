@@ -1,4 +1,4 @@
-import { callAnthropicMessages } from './_anthropic.js';
+import { callAnthropicMessages, sendAIError } from './_anthropic.js';
 import { DEFAULT_MODEL, buildStoreContext } from './_prompt-data.js';
 
 export default async (req, res) => {
@@ -26,7 +26,7 @@ export default async (req, res) => {
     if (typeof topic !== 'string' || !topic.trim()) return res.status(400).json({ error: 'topic required' });
 
     const apiKey = process.env.ANTHROPIC_API_KEY;
-    if (!apiKey) return res.status(500).json({ error: 'API key not set' });
+    if (!apiKey?.trim()) return sendAIError(res, 401);
 
     const context = buildStoreContext({
       storeName, category, region, mainOffer, targetCustomer, brandTone, description, tone,
@@ -41,17 +41,14 @@ export default async (req, res) => {
       messages: [{ role: 'user', content: buildKitPrompt({ context, topic, tone, writingDetails }) }],
     });
 
-    if (!response.ok) {
-      return res.status(response.status).json({ error: data.error?.message || 'Marketing kit API failed' });
-    }
+    if (!response.ok) return sendAIError(res, response.status);
 
     const rawText = data.content?.[0]?.text || '';
     const kit = parseMarketingKit(rawText, { context, topic });
     if (!kit) return res.status(502).json({ error: 'Incomplete marketing kit' });
     return res.status(200).json({ kit, model: data.model || model });
-  } catch (error) {
-    console.error('Marketing kit API error:', error);
-    return res.status(500).json({ error: error.message || 'Internal server error' });
+  } catch {
+    return sendAIError(res, 502);
   }
 };
 

@@ -7,6 +7,14 @@ const FALLBACK_MODELS = [
   'claude-3-haiku-20240307',
 ];
 
+export function sendAIError(res, status) {
+  // Provider credentials belong to the server, not the shop owner's session.
+  if (status === 401 || status === 403) {
+    return res.status(503).json({ code: 'AI_UNAVAILABLE', error: 'AI service unavailable' });
+  }
+  return res.status(status === 429 ? 429 : 502).json({ error: 'AI request failed' });
+}
+
 export async function callAnthropicMessages(apiKey, body) {
   const modelQueue = uniqueModels([
     process.env.ANTHROPIC_MODEL,
@@ -21,7 +29,7 @@ export async function callAnthropicMessages(apiKey, body) {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-api-key': apiKey,
+        'x-api-key': apiKey.trim(),
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify({ ...body, model }),
@@ -30,7 +38,7 @@ export async function callAnthropicMessages(apiKey, body) {
     const data = await response.json().catch(() => ({}));
     lastResult = { response, data, model };
 
-    if (response.ok || !isModelAccessError(response, data)) {
+    if (response.ok || [401, 403, 429].includes(response.status) || !isModelAccessError(response, data)) {
       return lastResult;
     }
   }

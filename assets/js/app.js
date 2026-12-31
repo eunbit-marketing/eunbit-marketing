@@ -2896,7 +2896,8 @@
       return `
         <div class="marketing-kit">
           <div class="marketing-kit-head">
-            <div class="marketing-kit-kicker">${kitContext.generation === 'ai' ? 'AI 문안' : '예시 문안 · AI 응답 없음 · 횟수 차감 없음'}</div>
+            <div class="marketing-kit-kicker">${kitContext.generation === 'ai' ? 'AI 문안' : '예시 문안 · 횟수 차감 없음'}</div>
+            ${kitContext.generation === 'example' ? '<p role="status">지금은 AI에 연결할 수 없어 입력 내용으로 만든 예시를 보여드려요. 나중에 다시 시도해 주세요.</p>' : ''}
             <div class="marketing-kit-title">${escapeHtml(data.title)}</div>
             ${kitContext.source === 'pilot' ? '<p>각 문안을 평가한 뒤 아래에서 요약을 복사해 보내주세요. 자동 전송되지 않습니다.</p>' : ''}
           </div>

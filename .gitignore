@@ -1,2 +1,7 @@
 .codex-video-analysis/
+.env
+.env.*
+!.env.example
+.vercel/
+node_modules/
 

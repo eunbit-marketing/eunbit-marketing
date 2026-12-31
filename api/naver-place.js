@@ -1,4 +1,4 @@
-import { callAnthropicMessages } from './_anthropic.js';
+import { callAnthropicMessages, sendAIError } from './_anthropic.js';
 import { DEFAULT_MODEL, NAVER_PLACE_TYPES, buildStoreContext } from './_prompt-data.js';
 
 export default async (req, res) => {
@@ -26,7 +26,7 @@ export default async (req, res) => {
     if (!topic.trim()) return res.status(400).json({ error: 'topic required' });
 
     const apiKey = process.env.ANTHROPIC_API_KEY;
-    if (!apiKey) return res.status(500).json({ error: 'API key not set' });
+    if (!apiKey?.trim()) return sendAIError(res, 401);
 
     const context = buildStoreContext({
       storeName, category, region, mainOffer, targetCustomer, brandTone, description,
@@ -45,9 +45,7 @@ export default async (req, res) => {
         }],
     });
 
-    if (!response.ok) {
-      return res.status(response.status).json({ error: data.error?.message || 'Naver Place API failed' });
-    }
+    if (!response.ok) return sendAIError(res, response.status);
 
     const rawText = data.content?.[0]?.text || '';
     if (!rawText.trim()) return res.status(502).json({ error: 'Empty Place message' });
@@ -57,9 +55,8 @@ export default async (req, res) => {
       package: placePackage,
       model: data.model || model,
     });
-  } catch (error) {
-    console.error('Naver Place API error:', error);
-    return res.status(500).json({ error: error.message || 'Internal server error' });
+  } catch {
+    return sendAIError(res, 502);
   }
 };
 

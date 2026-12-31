@@ -1,4 +1,4 @@
-import { callAnthropicMessages } from './_anthropic.js';
+import { callAnthropicMessages, sendAIError } from './_anthropic.js';
 import { DEFAULT_MODEL, buildStoreContext, getToneBackdata } from './_prompt-data.js';
 
 export default async (req, res) => {
@@ -25,7 +25,7 @@ export default async (req, res) => {
     } = req.body || {};
 
     const apiKey = process.env.ANTHROPIC_API_KEY;
-    if (!apiKey) return res.status(500).json({ error: 'API key not set' });
+    if (!apiKey?.trim()) return sendAIError(res, 401);
 
     const context = buildStoreContext({
       storeName, category, region, mainOffer, targetCustomer, brandTone, description, tone,
@@ -52,16 +52,13 @@ export default async (req, res) => {
         messages: [{ role: 'user', content }],
     });
 
-    if (!response.ok) {
-      return res.status(response.status).json({ error: data.error?.message || 'Caption API failed' });
-    }
+    if (!response.ok) return sendAIError(res, response.status);
 
     const text = data.content?.[0]?.text || '';
     if (!text.trim()) return res.status(502).json({ error: 'Empty caption' });
     return res.status(200).json({ caption: text.trim(), model: data.model || model });
-  } catch (error) {
-    console.error('Caption API error:', error);
-    return res.status(500).json({ error: error.message || 'Internal server error' });
+  } catch {
+    return sendAIError(res, 502);
   }
 };
 

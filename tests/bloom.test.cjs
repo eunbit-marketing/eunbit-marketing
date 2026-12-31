@@ -119,3 +119,17 @@ test('kit endpoint rejects broken provider output instead of presenting it as fo
   assert.equal(res.code, 200);
   assert.equal(res.body.kit.naver.body, '소식');
 });
+
+test('provider credential rejection stops retries and does not expose provider details', async t => {
+  const { callAnthropicMessages, sendAIError } = await import('../api/_anthropic.js');
+  const request = t.mock.method(global, 'fetch', async () => ({
+    ok: false, status: 401, json: async () => ({ error: { message: 'private model detail' } }),
+  }));
+  const { response } = await callAnthropicMessages('local-test', {});
+  assert.equal(request.mock.callCount(), 1);
+  const res = { status(code) { this.code = code; return this; }, json(data) { this.body = data; } };
+  sendAIError(res, response.status);
+  assert.equal(res.code, 503);
+  assert.equal(res.body.code, 'AI_UNAVAILABLE');
+  assert.doesNotMatch(JSON.stringify(res.body), /private/);
+});
