@@ -6,7 +6,7 @@ The current product began as an Instagram marketing dashboard for the pilot stor
 
 ## Current Status
 
-- Production baseline: v0.6.24 pilot action checklist confirmed
+- Production baseline: v0.6.25 deployed. **Pilot outreach on hold:** provider authentication failed on 2026-12-31 KST. [Recovery steps](docs/revival-v0.6.25.md#ai-복구-우선).
 - Latest feature commit: `faafa39` (v0.6.25 pilot recovery)
 - [Revival audit and pilot workflow (Korean)](docs/revival-v0.6.25.md)
 - Working branch: `codex/bloom-business-roadmap`; production follows `main`
@@ -42,7 +42,7 @@ The current product began as an Instagram marketing dashboard for the pilot stor
 | v0.6.22 | `b8ca06f` | Confirmed on live site, 2026-06-07 KST | Recommendation cards disclose rule-based, zero-cost calculation and wait for at least three ratings before proposing an improvement priority. |
 | v0.6.23 | `861e097` | Confirmed on live site, 2026-06-07 KST | Separate direct-link pilot ratings from internal test ratings so only real pilot evidence can influence improvement recommendations. |
 | v0.6.24 | `6d7c7c6` | Confirmed on live site, 2026-06-08 KST | Add a pilot action checklist that turns the remaining work into send, confirm, and collect-three-ratings steps. |
-| v0.6.25 | `faafa39` | Pending production verification | Fix rating clicks, separate confirmed results from link activity, and restore reliable saves, AI quota and sample boundaries. |
+| v0.6.25 | `faafa39`, `dbd8e64`, `af5a098` | Production success, 2026-12-31 KST. HTML, CSS and both JS assets matched; browser flows passed with simulated AI. | Real marketing-kit request failed provider authentication. Examples only until credentials are restored. |
 
 ## Product Direction
 
@@ -87,6 +87,8 @@ npx serve .
 or open `index.html` directly for static UI checks. API-backed features need a Vercel-compatible local server and `ANTHROPIC_API_KEY`.
 
 ## Checks
+
+After restoring Anthropic credentials and redeploying, `npm run check:live-ai` makes **one billable production request** with a fictional store and checks the four key drafts. It is deliberately excluded from the default tests.
 
 Run `npm test` with Node 22.12+ for the storage, rating and API tests. Run `npm run test:browser` with Playwright and Chromium installed (or set `PLAYWRIGHT_PATH` to an existing Playwright module). Browser checks use a fresh context, local files and mocked API calls. Set `BLOOM_LIVE=1` to test production assets with the same simulated requests, without spending provider credits or writing to real browser profiles.
 

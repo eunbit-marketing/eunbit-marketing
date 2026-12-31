@@ -6,6 +6,16 @@
 
 지금 검증할 상품은 **가게 소식 한 줄로 오늘 게시할 인스타그램과 네이버 플레이스 문안 준비**다. 은빛캘리는 첫 체험 매장이다. 월 9,900원은 검증할 가격이며, 운영 대행·자동 게시·실적 분석·결제는 현재 상품이 아니다. 먼저 한 가게가 만든 글을 실제로 게시하고 다음 주에도 스스로 돌아오는지 본다.
 
+## AI 복구 우선
+
+**체험 링크 발송 보류.** 2026-12-31 공개 주소에서 가상 매장으로 호출한 키트 API가 `401 invalid x-api-key`로 실패했다. 키 오류의 구체적인 이유는 확인되지 않았다. [인증 실패 대응 af5a098](https://github.com/eunbit-marketing/eunbit-marketing/commit/af5a098) 배포 후에도 실요청 점검은 실패했다. 동일한 서버 키를 쓰는 캡션, 해시태그, 네이버 문안, 채팅도 정상이라고 간주하지 않는다.
+
+1. [Claude Console](https://platform.claude.com/keys/api-keys)에서 Bloom 전용 워크스페이스의 유효한 키를 준비한다. [공식 키 설정 안내](https://platform.claude.com/docs/en/get-api-key). 채팅, 문서, Git에 키를 적지 않는다.
+2. [Vercel](https://vercel.com/dashboard)에서 `eunbit-marketing` 프로젝트의 Settings → Environment Variables → Production에 있는 `ANTHROPIC_API_KEY`를 갱신한다. 저장 후 최신 main을 [다시 배포](https://vercel.com/docs/environment-variables/managing-environment-variables)한다. 이전 배포에는 새 값이 반영되지 않는다.
+3. 루미가 `npm run check:live-ai`로 실제 생성 1회를 확인한다. 유료 API를 사용하므로 자동 반복 실행하지 않는다. 날짜와 혜택이 임의로 추가되지 않는지 확인한 후에만 한 매장에 제한적으로 안내한다. 링크 발송은 운영자가 직접 한다.
+
+**배포 근거:** GitHub의 Vercel Production 성공과 공개 주소의 HTML·CSS·JS 2종 일치를 확인했다. Node 테스트 6개와 390px/1366px 브라우저에서 가상 응답으로 확인한 흐름은 통과했다. 실제 모델 성공, 고객 회신, 유료 의사와는 다른 근거다.
+
 ## 무엇이 막혔나
 
 - v0.5에서는 매장 등록, 문안 생성과 보관을 만들었다. v0.6 초반에는 네 채널과 스튜디오를 묶었다. 이후 v0.6.14~24는 안내문과 평가, 추천, 발송 체크리스트에 집중했다. [릴리스 기록](../README.md)과 [새봄의 리뷰](https://www.figma.com/design/V0XuOyjWELnyYOvDtpGMZw?node-id=265-2)를 대조했다.
